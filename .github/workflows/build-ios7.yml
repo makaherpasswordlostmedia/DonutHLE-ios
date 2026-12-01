@@ -5,10 +5,11 @@ name: Build DonutHLE iOS 7 (armv7)
 #   - GPU op-stream recording in gles.rs + runtime.rs/lib.rs FFI (donuthle_gpu_*), VM natives for alpha/cull/fog/tex-env
 #   - generic boot: falls back to the app's own View (onDraw/onDrawFrame/render) instead of failing with "no ApplicationListener or TinySantaView"
 #   - Dalvik fixes: instance-of width, goto/32, packed/sparse-switch (fixes "register v56 is outside the frame")
-#   - Software Canvas/Bitmap (src/vm/canvas.rs): Armored Strike draws through SurfaceHolder.lockCanvas, the old stub drew nothing
-#   - Better logs in donuthle.log: VM ERROR reports (phase, Dalvik stack at failure, recent calls), repeat collapsing, swallowed errors reported
-#   - GLSurfaceView.Renderer games (Armored Strike): setRenderer capture, javax GL10/GL11 -> GLES backend, onSurfaceCreated/Changed, black-frame log
 #   - slice::as_chunks compat (the crate needs Rust 1.88 otherwise), zip without C-dependent features
+#   - black screen: per-call instruction budget, failed frames are still published (iOS draws only frames ending in
+#     OP_FRAME_END). Diagnostics in Documents/donuthle.log: VM stack + last calls on every frame error, per-frame GLES
+#     digest and VM state (threads/callbacks), auto-stub summary, GL framebuffer status/errors, draw-op counts per tick,
+#     presenter stall detection and a runner heartbeat.
 # Then: Rust staticlib for armv7-apple-ios7 (-Zbuild-std) + Theos app, cross-compiled on Linux. Outputs .ipa and .deb.
 # Toolchain/SDK steps follow ioskvm's ios.yml (Theos + L1ghtmann vanilla clang + iPhoneOS 9.3 SDK).
 
@@ -5079,1161 +5080,603 @@ jobs:
           __DH_PY26__
           python3 /tmp/notify_fix.py
 
-      - name: Drive GLSurfaceView.Renderer games (setRenderer, javax GL10/GL11 routing, onSurfaceCreated/Changed, black-frame log)
+      - name: Fix black screen + root-cause diagnostics (donuthle.log)
         run: |
           set -e
-          cat > /tmp/gl_fix.py <<'__DH_PY27__'
-          # GLSurfaceView.Renderer games (e.g. Armored Strike's RSLGLSurfaceView/RSLGLRenderer) rendered a black screen:
-          #  - GLSurfaceView.setRenderer was swallowed, so onSurfaceCreated/onSurfaceChanged never ran (textures/viewport never set up)
-          #  - javax.microedition.khronos.opengles.GL10/GL11 calls had no handler -> "framework method ... is not implemented" aborted every frame
-          # Fix: remember the renderer, run its surface callbacks after the activity lifecycle, route GL10/GL11 into the existing GLES
-          # backend (unknown gl* calls are logged once and ignored), prefer the renderer as the frame target, and log 0-command frames.
+          cat > /tmp/blackscreen_fix.py <<'__DH_PY27__'
+          # Black-screen fixes for the iOS build, applied on top of all earlier patch steps.
+          #  1. launch/touch instruction budget is per top-level call (was one counter shared with every frame ever rendered)
+          #  2. frame budget raised from 100k to 1M steps and cut-short frames are reported
+          #  3. a frame that fails part-way is still finished + published (iOS tickGPU draws nothing without OP_FRAME_END)
+          #  4. per-frame diagnostics in Documents/donuthle.log (errors, blank frames, truncation)
           import sys
-          def patch(p, edits, marker):
-              s = open(p).read()
-              if marker in s:
-                  print(p, 'already patched'); return
-              for a, b in edits:
-                  if s.count(a) != 1:
-                      sys.exit('anchor missing or ambiguous (%d) in %s: %r' % (s.count(a), p, a[:80]))
-                  s = s.replace(a, b, 1)
-              open(p, 'w').write(s)
-              print(p, 'patched')
 
-          patch('src/framework.rs', [
-           ('    pub gdx_listener: Option<u32>,\n',
-            '    pub gdx_listener: Option<u32>,\n'
-            '    /// `GLSurfaceView.Renderer` registered through `setRenderer` (plain Android GLES apps).\n'
-            '    pub gl_renderer: Option<u32>,\n'),
-          ], 'gl_renderer')
+          def edit(path, pairs):
+              s = open(path).read()
+              for name, old, new, count in pairs:
+                  n = s.count(old)
+                  if n != count:
+                      sys.exit(f'anchor problem in {path}: {name}: expected {count}, found {n}')
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
 
-          patch('src/vm.rs', [
-           ('        crate::dhlog::native_call(class_name, method_name);\n'
-            '        if class_name.starts_with("Landroid/")\n'
-            '            && matches!(\n',
-            '        crate::dhlog::native_call(class_name, method_name);\n'
-            '        // GLSurfaceView.Renderer apps: remember the renderer so boot() can run onSurfaceCreated/onSurfaceChanged on it.\n'
-            '        if method_name == "setRenderer" && class_name.ends_with("GLSurfaceView;") {\n'
-            '            if let Some(Value::Object(renderer)) = args.get(1) {\n'
-            '                self.framework.gl_renderer = Some(*renderer);\n'
-            '                crate::dhlog::log("GLSurfaceView.setRenderer captured");\n'
-            '            }\n'
-            '            return Ok(Value::Void);\n'
-            '        }\n'
-            '        // javax.microedition.khronos GL10/GL11 -> same GLES backend as the libGDX GL10 shim. An unimplemented gl* call\n'
-            '        // is logged once and ignored instead of aborting the whole frame (that was the black screen).\n'
-            '        if class_name.starts_with("Ljavax/microedition/khronos/opengles/GL") {\n'
-            '            return match self.dispatch_gdx("Lcom/badlogic/gdx/graphics/GL10;", method_name, args) {\n'
-            '                Ok(value) => Ok(value),\n'
-            '                Err(_) if method_name.starts_with("gl") => {\n'
-            '                    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());\n'
-            '                    if let Ok(mut seen) = SEEN.lock() {\n'
-            '                        if !seen.iter().any(|name| name == method_name) {\n'
-            '                            seen.push(method_name.to_owned());\n'
-            '                            crate::dhlog::log(&format!(\n'
-            '                                "GL call not implemented, ignored: {class_name}->{method_name}"\n'
-            '                            ));\n'
-            '                        }\n'
-            '                    }\n'
-            '                    Ok(Value::Void)\n'
-            '                }\n'
-            '                Err(error) => Err(error),\n'
-            '            };\n'
-            '        }\n'
-            '        if class_name.starts_with("Landroid/")\n'
-            '            && matches!(\n'),
-          ], 'gl_renderer')
+          vm = 'src/vm.rs'
+          s = open(vm).read()
+          if 'FRAME_STEP_LIMIT' in s:
+              print('black-screen fix already applied'); sys.exit(0)
 
-          patch('src/runtime.rs', [
-           ('                    vm.run_activity_lifecycle(activity_object, width, height);\n',
-            '                    vm.run_activity_lifecycle(activity_object, width, height);\n'
-            '                    if let Some(renderer) = vm.framework.gl_renderer {\n'
-            '                        crate::dhlog::phase("boot: GLSurfaceView.Renderer onSurfaceCreated/onSurfaceChanged");\n'
-            '                        let gl = vm.alloc_instance("Ljavax/microedition/khronos/opengles/GL10;");\n'
-            '                        let config = vm.alloc_instance("Ljavax/microedition/khronos/egl/EGLConfig;");\n'
-            '                        if let Err(error) = vm.run_instance_method(\n'
-            '                            renderer,\n'
-            '                            "onSurfaceCreated",\n'
-            '                            vec![VmValue::Object(gl), VmValue::Object(config)],\n'
-            '                        ) {\n'
-            '                            crate::dhlog::app_log("e", &format!("onSurfaceCreated failed: {error}"));\n'
-            '                        }\n'
-            '                        if let Err(error) = vm.run_instance_method(\n'
-            '                            renderer,\n'
-            '                            "onSurfaceChanged",\n'
-            '                            vec![VmValue::Object(gl), VmValue::Int(width), VmValue::Int(height)],\n'
-            '                        ) {\n'
-            '                            crate::dhlog::app_log("e", &format!("onSurfaceChanged failed: {error}"));\n'
-            '                        }\n'
-            '                    }\n'),
-           ('                    .or_else(|| {\n'
-            '                        vm.framework\n'
-            '                            .content_views\n',
-            '                    .or_else(|| vm.framework.gl_renderer)\n'
-            '                    .or_else(|| {\n'
-            '                        vm.framework\n'
-            '                            .content_views\n'),
-           ('        if self.vm.framework.gles.gpu_enabled() {\n'
-            '            self.vm.framework.gles.finish_gpu_frame();\n',
-            '        {\n'
-            '            use std::sync::atomic::{AtomicU64, Ordering};\n'
-            '            static FRAMES: AtomicU64 = AtomicU64::new(0);\n'
-            '            let n = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;\n'
-            '            let commands = self.vm.framework.gles.command_count();\n'
-            '            if commands == 0 && (n <= 3 || n % 300 == 0) {\n'
-            '                crate::dhlog::log(&format!(\n'
-            '                    "BLACK FRAME {n}: {method} issued 0 GL commands (the app drew nothing: see earlier errors, or it is a Canvas-only game)"\n'
-            '                ));\n'
-            '            } else if n == 1 || n % 300 == 0 {\n'
-            '                crate::dhlog::log(&format!("frame {n}: {method} issued {commands} GL commands"));\n'
-            '            }\n'
-            '        }\n'
-            '        if self.vm.framework.gles.gpu_enabled() {\n'
-            '            self.vm.framework.gles.finish_gpu_frame();\n'),
-          ], 'gl_renderer')
-          __DH_PY27__
-          python3 /tmp/gl_fix.py
+          edit(vm, [
+              ('consts', 'const LAUNCH_STEP_LIMIT: usize = 300_000_000;',
+               'const LAUNCH_STEP_LIMIT: usize = 300_000_000;\n'
+               '/// Per-frame instruction budget (the old 100k cut real games off mid-frame).\n'
+               'const FRAME_STEP_LIMIT: usize = 1_000_000;', 1),
+              ('struct fields', '    executed_steps: usize,\n',
+               '    executed_steps: usize,\n    call_steps: usize,\n    frame_truncated: bool,\n', 1),
+              ('struct init', '            executed_steps: 0,\n',
+               '            executed_steps: 0,\n            call_steps: 0,\n            frame_truncated: false,\n', 1),
+              ('call_method reset',
+               '            return Err(self.error(0, 0, "maximum call depth exceeded"));\n        }\n',
+               '            return Err(self.error(0, 0, "maximum call depth exceeded"));\n        }\n'
+               '        if self.call_depth == 0 && !self.frame_mode {\n'
+               '            // budget is per top-level call (onCreate, create, touch), not per VM lifetime\n'
+               '            self.call_steps = 0;\n        }\n', 1),
+              ('step loop',
+               '''            if self.frame_mode {
+                          self.frame_steps += 1;
+                          if self.frame_steps > self.config.max_steps {
+                              return Ok(Value::Void);
+                          }
+                      }
+                      if !self.frame_mode && self.executed_steps > self.config.max_steps.max(LAUNCH_STEP_LIMIT) {
+                          return Err(self.error(pc, 0, "instruction limit exceeded"));
+                      }
+          ''',
+               '''            if self.frame_mode {
+                          self.frame_steps += 1;
+                          if self.frame_steps > self.config.max_steps.max(FRAME_STEP_LIMIT) {
+                              if !self.in_thread_slice {
+                                  self.frame_truncated = true;
+                              }
+                              return Ok(Value::Void);
+                          }
+                      } else {
+                          self.call_steps += 1;
+                          if self.call_steps > self.config.max_steps.max(LAUNCH_STEP_LIMIT) {
+                              return Err(self.error(pc, 0, "instruction limit exceeded"));
+                          }
+                      }
+          ''', 1),
+              ('thread slice cap', 'Some(Ok(_)) if self.frame_steps > self.config.max_steps => alive.push(thread),',
+               'Some(Ok(_)) if self.frame_steps > self.config.max_steps.max(FRAME_STEP_LIMIT) => {\n'
+               '                    alive.push(thread)\n                }', 1),
+              ('forced yield', 'self.frame_steps = self.config.max_steps + 1;',
+               'self.frame_steps = self.config.max_steps.max(FRAME_STEP_LIMIT) + 1;', 2),
+              ('render_frame reset',
+               '        self.frame_mode = true;\n        self.frame_steps = 0;\n        self.frame_aborted = false;\n        self.canvas_stack.clear();',
+               '        self.frame_mode = true;\n        self.frame_steps = 0;\n        self.frame_truncated = false;\n        self.frame_aborted = false;\n        self.canvas_stack.clear();', 1),
+              ('accessor', '    pub fn dispatch_touch(',
+               '    /// True (once) when the last frame hit the per-frame instruction budget and was cut short.\n'
+               '    pub fn take_frame_truncated(&mut self) -> bool {\n'
+               '        std::mem::take(&mut self.frame_truncated)\n    }\n\n    pub fn dispatch_touch(', 1),
+          ])
 
-      - name: Better error logs (VM error reports with Dalvik stack, swallowed errors, repeat collapsing, app Log limit)
-        run: |
-          set -e
-          cat > /tmp/log_fix.py <<'__DH_PY28__'
-          # Better error logs (all into Documents/donuthle.log through dhlog):
-          #  - every VM failure is logged as a report: message, boot phase, Dalvik call stack at the point of failure (outer > inner),
-          #    recent calls, steps; repeated identical errors are collapsed (logged at x1, x10, x100 ...)
-          #  - errors that were only swallowed before (lifecycle, threads, runnables, onSurface*) now get the same report
-          #  - errors returned to the UI (boot / frame) carry the report, frame/touch failures no longer vanish into eprintln (invisible on iOS)
-          #  - app android.util.Log: warnings/errors are still logged after the 400-line limit, and the limit is announced
-          import re, sys
-          def rw(p, fn):
-              s = open(p).read(); t = fn(s)
-              if t == s: sys.exit('no change in ' + p)
-              open(p, 'w').write(t); print(p, 'patched')
-          def once(s, a, b, p):
-              if s.count(a) != 1: sys.exit('anchor missing or ambiguous (%d) in %s: %r' % (s.count(a), p, a[:80]))
-              return s.replace(a, b, 1)
+          rt = 'src/runtime.rs'
+          edit(rt, [
+              ('render_frame',
+               '''        self.vm
+                      .render_frame(self.listener, method)
+                      .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+                  if self.vm.framework.gles.gpu_enabled() {
+                      self.vm.framework.gles.finish_gpu_frame();
+                      let ops = self.vm.framework.gles.take_gpu_ops();
+                      crate::publish_gpu_ops(&ops);
+                  } else {
+                      crate::publish_framebuffer(self.vm.framework.gles.framebuffer());
+                  }
+                  Ok((
+                      self.vm.framework.gles.command_count(),
+                      self.vm.framework.gles.rendered_pixels(),
+                  ))
+          ''',
+               '''        let result = self.vm.render_frame(self.listener, method);
+                  let frame = FRAME_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                  // Always finish and publish the frame, even if the game failed part-way through it. The
+                  // iOS shell only draws frames that end with OP_FRAME_END, so bailing out here left the
+                  // screen black (or frozen) with no explanation.
+                  let mut gpu_bytes = 0usize;
+                  let mut visible = None;
+                  if self.vm.framework.gles.gpu_enabled() {
+                      self.vm.framework.gles.finish_gpu_frame();
+                      let ops = self.vm.framework.gles.take_gpu_ops();
+                      gpu_bytes = ops.len();
+                      crate::publish_gpu_ops(&ops);
+                  } else {
+                      let framebuffer = self.vm.framework.gles.framebuffer();
+                      visible = Some(
+                          framebuffer
+                              .pixels()
+                              .iter()
+                              .filter(|pixel| pixel.r != 0 || pixel.g != 0 || pixel.b != 0)
+                              .count(),
+                      );
+                      crate::publish_framebuffer(framebuffer);
+                  }
+                  let commands = self.vm.framework.gles.command_count();
+                  let pixels = self.vm.framework.gles.rendered_pixels();
+                  let error_text = result.as_ref().err().map(|error| error.to_string());
+                  note_frame(
+                      frame,
+                      method,
+                      error_text.as_deref(),
+                      commands,
+                      pixels,
+                      gpu_bytes,
+                      visible,
+                      self.vm.take_frame_truncated(),
+                  );
+                  match error_text {
+                      // A failing first frame still aborts the launch so the error is shown to the user;
+                      // later failures keep the last good picture instead of wiping it.
+                      Some(message) if frame == 1 => Err(anyhow::anyhow!(message)),
+                      _ => Ok((commands, pixels)),
+                  }
+          ''', 1),
+              ('helpers', 'impl RuntimeSession {\n    pub fn render_frame(',
+               '''static FRAME_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+          static TRUNCATED_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+          static LAST_BLANK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+          static LAST_FRAME_ERROR: std::sync::Mutex<(String, u64)> =
+              std::sync::Mutex::new((String::new(), 0));
 
-          if 'pub fn vm_error' in open('src/dhlog.rs').read():
-              print('already patched'); sys.exit(0)
-
-          def swallowed(s):
-              def repl(m):
-                  ctx = m.group(1)
-                  ctx = 'ctx = format!("%s")' % ctx if '{' in ctx else None
-                  arg = '&format!("%s")' % m.group(1) if '{' in m.group(1) else '"%s"' % m.group(1)
-                  return 'crate::dhlog::vm_error(%s, &error.to_string());' % arg
-              return re.subn(r'crate::dhlog::app_log\("e", &format!\("([^"]*?) failed: \{error\}"\)\);', repl, s)
-
-          def dhlog(s):
-              s = once(s, 'pub fn short_status() -> String {\n', '''static ERR_DEPTH: AtomicUsize = AtomicUsize::new(usize::MAX);
-          static LAST_ERR: Mutex<(String, u64)> = Mutex::new((String::new(), 0));
-
-          /// Called by the VM whenever a call returns an error; the innermost (first) failure keeps its depth.
-          pub fn note_error(depth: usize) {
-              let _ = ERR_DEPTH.compare_exchange(usize::MAX, depth, Ordering::Relaxed, Ordering::Relaxed);
+          /// Called at the start of every launch so frame numbering and de-duplication start fresh.
+          pub fn reset_frame_stats() {
+              use std::sync::atomic::Ordering::Relaxed;
+              FRAME_COUNTER.store(0, Relaxed);
+              TRUNCATED_COUNT.store(0, Relaxed);
+              LAST_BLANK.store(0, Relaxed);
+              if let Ok(mut last) = LAST_FRAME_ERROR.lock() {
+                  *last = (String::new(), 0);
+              }
           }
 
-          fn stack_at(depth: usize, last_frames: usize) -> String {
+          /// Per-frame diagnostics for Documents/donuthle.log: errors (de-duplicated), frames cut short by the
+          /// step budget, and blank <-> content transitions, so "black screen" always has a recorded reason.
+          #[allow(clippy::too_many_arguments)]
+          fn note_frame(
+              frame: u64,
+              method: &str,
+              error: Option<&str>,
+              commands: usize,
+              pixels: usize,
+              gpu_bytes: usize,
+              visible: Option<usize>,
+              truncated: bool,
+          ) {
+              use std::sync::atomic::Ordering::Relaxed;
+              if let Some(message) = error {
+                  let mut last = LAST_FRAME_ERROR
+                      .lock()
+                      .unwrap_or_else(|poisoned| poisoned.into_inner());
+                  if last.0 == message {
+                      last.1 += 1;
+                      if last.1.is_power_of_two() {
+                          crate::dhlog::log(&format!(
+                              "frame {frame}: {method} failed again (x{}): {message}",
+                              last.1
+                          ));
+                      }
+                  } else {
+                      *last = (message.to_owned(), 1);
+                      crate::dhlog::log(&format!("frame {frame}: {method} FAILED: {message}"));
+                  }
+              }
+              if truncated {
+                  let count = TRUNCATED_COUNT.fetch_add(1, Relaxed) + 1;
+                  if count.is_power_of_two() {
+                      crate::dhlog::log(&format!(
+                          "frame {frame}: {method} hit the per-frame instruction budget and was cut short (x{count}); the picture may be incomplete"
+                      ));
+                  }
+              }
+              let blank = match visible {
+                  Some(count) => count == 0,
+                  None => commands == 0,
+              };
+              let state: u8 = if blank { 1 } else { 2 };
+              let changed = LAST_BLANK.swap(state, Relaxed) != state;
+              if frame <= 3 || changed || frame % 600 == 0 {
+                  let what = if blank { "BLANK" } else { "has content" };
+                  let note = if commands == 0 {
+                      "; the game issued no GLES commands this frame"
+                  } else {
+                      ""
+                  };
+                  crate::dhlog::log(&format!(
+                      "frame {frame}: {what}; GLES commands {commands}, rendered pixels {pixels}, gpu bytes {gpu_bytes}, visible pixels {visible:?}{note}"
+                  ));
+              }
+          }
+
+          impl RuntimeSession {
+              pub fn render_frame(''', 1),
+          ])
+
+          lib = 'src/lib.rs'
+          edit(lib, [
+              ('render error',
+               '''        Err(error) => {
+                      eprintln!("DonutHLE frame render failed: {error}");
+                      clear_framebuffer();
+                      0
+                  }''',
+               '''        Err(error) => {
+                      // Keep the last published picture; only log (de-duplicated).
+                      static FAILS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                      let n = FAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                      if n.is_power_of_two() {
+                          crate::dhlog::log(&format!("render_frame error (x{n}): {error:#}"));
+                      }
+                      0
+                  }''', 1),
+              ('touch error',
+               '''            eprintln!("DonutHLE touch dispatch failed: {error}");
+                      0''',
+               '''            static FAILS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                      let n = FAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                      if n.is_power_of_two() {
+                          crate::dhlog::log(&format!("touch dispatch failed (x{n}): {error}"));
+                      }
+                      0''', 1),
+              ('launch reset', '                crate::dhlog::launch_begin(path);\n',
+               '                crate::dhlog::launch_begin(path);\n                crate::runtime::reset_frame_stats();\n', 1),
+          ])
+          print('black-screen fix applied')
+          __DH_PY27__
+          cat > /tmp/diag_fix.py <<'__DH_PY28__'
+          # Root-cause diagnostics (runs after the black-screen fix). Everything lands in Documents/donuthle.log.
+          #  Rust : errors carry the VM call stack + last calls, per-frame GLES digest, VM state (threads, callbacks, queues),
+          #         auto-stub summary, budget hits
+          #  iOS  : framebuffer completeness + GL errors, per-tick draw/clear counts, "no ops" / "no frame end" detection,
+          #         presenter-stall detection and a 5 s heartbeat (frames, avg/worst frame ms, GLES commands) in the runner
+          import re, sys
+
+          def read(p): return open(p).read()
+          def write(p, s): open(p, 'w').write(s)
+          def sub1(s, old, new, name, count=1):
+              if s.count(old) != count:
+                  sys.exit(f'anchor problem: {name}: expected {count}, found {s.count(old)}')
+              return s.replace(old, new)
+
+          if 'DH_DIAG2' in read('src/dhlog.rs'):
+              print('diagnostics already applied'); sys.exit(0)
+
+          # ------------------------------------------------------------------ dhlog.rs
+          s = read('src/dhlog.rs')
+          s += r'''
+          // DH_DIAG2: error context + auto-stub digest for frame diagnostics
+          static LAST_ERR_STACK: Mutex<String> = Mutex::new(String::new());
+
+          /// Snapshot of the shadow call stack at the moment a VmError is created (outermost first).
+          pub fn note_error(depth: usize) {
               let depth = depth.min(STACK_N - 1);
               let Ok(names) = METHODS.try_lock() else {
-                  return String::new();
+                  return;
               };
-              let from = (depth + 1).saturating_sub(last_frames);
+              let from = (depth + 1).saturating_sub(14);
               let mut out = Vec::new();
               for d in from..=depth {
                   let idx = STACK[d].load(Ordering::Relaxed);
                   out.push(short_name(&method_name(idx, &names)));
               }
-              out.join(" > ")
+              drop(names);
+              if let Ok(mut slot) = LAST_ERR_STACK.try_lock() {
+                  *slot = out.join(" > ");
+              }
           }
 
-          /// Forget a failure that was handled inside the VM (called at the start of every frame).
-          pub fn clear_error() {
-              ERR_DEPTH.store(usize::MAX, Ordering::Relaxed);
+          pub fn last_error_context() -> String {
+              LAST_ERR_STACK
+                  .try_lock()
+                  .map(|slot| slot.clone())
+                  .unwrap_or_default()
           }
 
-          /// Logs a VM failure with phase, Dalvik stack at the failure point and recent calls. Returns the report text.
-          /// Identical consecutive errors are only written at x1, x10, x100, ...
-          pub fn vm_error(context: &str, error: &str) -> String {
-              let depth = ERR_DEPTH.swap(usize::MAX, Ordering::Relaxed);
-              let stack = if depth == usize::MAX {
-                  stack_string(12)
+          pub fn recent_calls(limit: usize) -> String {
+              recent_methods(limit)
+          }
+
+          /// Most-hit auto-stubs (framework calls the VM answered with a default instead of real behaviour).
+          pub fn stub_top(limit: usize) -> String {
+              let text = STUBS
+                  .try_lock()
+                  .map(|t| t.top(limit))
+                  .unwrap_or_default();
+              if text.is_empty() {
+                  "none".to_owned()
               } else {
-                  stack_at(depth, 12)
-              };
-              let mut report = format!(
-                  "VM ERROR in {context}: {error}\\n  phase: {}\\n  stack (outer > inner): {stack}\\n  recent calls: {}\\n  steps: {} calls: {}",
-                  phase_name(),
-                  recent_methods(8),
-                  STEPS.load(Ordering::Relaxed),
-                  CALLS.load(Ordering::Relaxed)
-              );
-              if error.contains("not implemented") {
-                  report.push_str("\\n  hint: unimplemented API, the Class->method in the message must be added to the VM");
+                  text
               }
-              let repeat = match LAST_ERR.lock() {
-                  Ok(mut last) => {
-                      if last.0 == error {
-                          last.1 += 1;
-                      } else {
-                          *last = (error.to_owned(), 1);
-                      }
-                      last.1
-                  }
-                  Err(_) => 1,
-              };
-              let mut p = 1u64;
-              while p < repeat {
-                  p = p.saturating_mul(10);
-              }
-              if repeat == p {
-                  if repeat > 1 {
-                      write_line(&format!("{report}\\n  (same error, x{repeat})"), true);
-                  } else {
-                      write_line(&report, true);
+          }
+          '''
+          write('src/dhlog.rs', s)
+
+          # ------------------------------------------------------------------ vm.rs
+          s = read('src/vm.rs')
+          s = sub1(s, '''    fn error(&self, pc: usize, opcode: u8, message: impl Into<String>) -> VmError {
+                  VmError {''', '''    fn error(&self, pc: usize, opcode: u8, message: impl Into<String>) -> VmError {
+                  crate::dhlog::note_error(self.call_depth.saturating_sub(1));
+                  VmError {''', 'vm error()')
+          s = sub1(s, '    pub fn dispatch_touch(', '''    fn diag_class_of(&self, id: ObjectId) -> String {
+                  match self.heap.get(id as usize) {
+                      Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                      Some(_) => format!("#{id}"),
+                      None => format!("#{id}(dangling)"),
                   }
               }
-              report
+
+              /// One-line state of everything that can produce frames: draw threads, surface callbacks,
+              /// queued runnables, touch listeners.
+              pub fn diag_summary(&self) -> String {
+                  let threads = self
+                      .started_threads
+                      .iter()
+                      .take(4)
+                      .map(|id| self.diag_class_of(*id))
+                      .collect::<Vec<_>>()
+                      .join(", ");
+                  let callbacks = self
+                      .surface_callbacks
+                      .iter()
+                      .take(3)
+                      .map(|(_, callback)| self.diag_class_of(*callback))
+                      .collect::<Vec<_>>()
+                      .join(", ");
+                  format!(
+                      "threads started {} [{threads}]; surface callbacks {} [{callbacks}]; queued runnables {}; touch listeners {}; steps executed {}; heap objects {}",
+                      self.started_threads.len(),
+                      self.surface_callbacks.len(),
+                      self.pending_runnables.len(),
+                      self.view_touch_listeners.len(),
+                      self.executed_steps,
+                      self.heap.len()
+                  )
+              }
+
+              pub fn dispatch_touch(''', 'vm diag_summary')
+          write('src/vm.rs', s)
+
+          # ------------------------------------------------------------------ runtime.rs: richer note_frame
+          s = read('src/runtime.rs')
+          a = s.index('/// Per-frame diagnostics for Documents/donuthle.log')
+          b = s.index('impl RuntimeSession {')
+          new_fn = r'''/// Compact digest of the frame's GLES command list: which commands, how many, last clear color.
+          fn gles_summary(commands: &[crate::gles::GlesCommand]) -> String {
+              use crate::gles::GlesCommand;
+              let mut counts: Vec<(String, u32)> = Vec::new();
+              let mut clear = None;
+              for command in commands.iter().take(20_000) {
+                  if let GlesCommand::Clear(color) | GlesCommand::ClearColor(color) = command {
+                      clear = Some((color.r, color.g, color.b, color.a));
+                  }
+                  let text = format!("{command:?}");
+                  let name = text
+                      .split(|c: char| !c.is_alphanumeric())
+                      .next()
+                      .unwrap_or("?");
+                  match counts.iter_mut().find(|(known, _)| known == name) {
+                      Some(entry) => entry.1 += 1,
+                      None => counts.push((name.to_owned(), 1)),
+                  }
+              }
+              counts.sort_by(|a, b| b.1.cmp(&a.1));
+              let list = counts
+                  .iter()
+                  .take(10)
+                  .map(|(name, count)| format!("{name}={count}"))
+                  .collect::<Vec<_>>()
+                  .join(", ");
+              match clear {
+                  Some((r, g, b, a)) => format!("{list}; last clear rgba({r},{g},{b},{a})"),
+                  None => format!("{list}; no clear"),
+              }
           }
 
-          pub fn short_status() -> String {
-          ''', 'src/dhlog.rs')
-              s = once(s, '    if n < APP_LOG_LIMIT {\n        let cut: String',
-                       '''    let important = matches!(kind, "e" | "w" | "wtf");
-              if n == APP_LOG_LIMIT {
-                  write_line("app Log limit reached: further non-error app logs are suppressed", true);
-              }
-              if n < APP_LOG_LIMIT || (important && n < APP_LOG_LIMIT * 5) {
-                  let cut: String''', 'src/dhlog.rs')
-              return s
-          rw('src/dhlog.rs', dhlog)
-
-          def vm(s):
-              s = once(s, '    fn call_method(&mut self, method_index: usize, args: Vec<Value>) -> Result<Value, VmError> {\n'
-                          '        crate::dhlog::enter(method_index, self.call_depth);\n',
-                       '''    fn call_method(&mut self, method_index: usize, args: Vec<Value>) -> Result<Value, VmError> {
-                  let result = self.call_method_inner(method_index, args);
-                  if result.is_err() {
-                      crate::dhlog::note_error(self.call_depth);
-                  }
-                  result
-              }
-
-              fn call_method_inner(
-                  &mut self,
-                  method_index: usize,
-                  args: Vec<Value>,
-              ) -> Result<Value, VmError> {
-                  crate::dhlog::enter(method_index, self.call_depth);
-          ''', 'src/vm.rs')
-              s = once(s, '        let result = self.call_method(method_index, args);\n        self.run_thread_slices();\n',
-                       '        crate::dhlog::clear_error();\n        let result = self.call_method(method_index, args);\n        self.run_thread_slices();\n', 'src/vm.rs')
-              # swallowed errors -> full report
-              s, n = swallowed(s)
-              print('vm.rs swallowed-error sites:', n)
-              if n == 0: sys.exit('no swallowed-error sites matched')
-              return s
-          rw('src/vm.rs', vm)
-
-          def runtime(s):
-              s, n = swallowed(s)
-              s, m = re.subn(r'\.map_err\(\|error\| anyhow::anyhow!\(error\.to_string\(\)\)\)\?',
-                             '.map_err(|error| anyhow::anyhow!(crate::dhlog::vm_error("launch/frame", &error.to_string())))?', s)
-              print('runtime.rs sites:', n, m)
-              if m == 0: sys.exit('no map_err sites matched')
-              return s
-          rw('src/runtime.rs', runtime)
-
-          def lib(s):
-              s = once(s, '            eprintln!("DonutHLE frame render failed: {error}");\n',
-                       '''            let _ = &error;
-                      {
-                          use std::sync::atomic::{AtomicU64, Ordering};
-                          static FAILS: AtomicU64 = AtomicU64::new(0);
-                          let n = FAILS.fetch_add(1, Ordering::Relaxed) + 1;
-                          if n == 1 || n % 300 == 0 {
-                              crate::dhlog::log(&format!("frame render failed (#{n}): see the VM ERROR report above"));
-                          }
+          /// Per-frame diagnostics for Documents/donuthle.log: errors with call stack (de-duplicated), frames
+          /// cut short by the step budget, and blank <-> content transitions with a digest of what the game
+          /// did, so "black screen" always has a recorded reason.
+          #[allow(clippy::too_many_arguments)]
+          fn note_frame(
+              frame: u64,
+              method: &str,
+              error: Option<&str>,
+              commands: usize,
+              pixels: usize,
+              gpu_bytes: usize,
+              visible: Option<usize>,
+              truncated: bool,
+              vm: &crate::vm::Vm<'_>,
+          ) {
+              use std::sync::atomic::Ordering::Relaxed;
+              if let Some(message) = error {
+                  let mut last = LAST_FRAME_ERROR
+                      .lock()
+                      .unwrap_or_else(|poisoned| poisoned.into_inner());
+                  if last.0 == message {
+                      last.1 += 1;
+                      if last.1.is_power_of_two() {
+                          crate::dhlog::log(&format!(
+                              "frame {frame}: {method} failed again (x{}): {message}",
+                              last.1
+                          ));
                       }
-          ''', 'src/lib.rs')
-              s = once(s, '            eprintln!("DonutHLE touch dispatch failed: {error}");\n',
-                       '            crate::dhlog::vm_error("touch", &error.to_string());\n', 'src/lib.rs')
-              return s
-          rw('src/lib.rs', lib)
+                  } else {
+                      *last = (message.to_owned(), 1);
+                      crate::dhlog::log(&format!(
+                          "frame {frame}: {method} FAILED: {message}\n  stack (outer > inner): {}\n  last calls: {}\n  vm: {}",
+                          crate::dhlog::last_error_context(),
+                          crate::dhlog::recent_calls(10),
+                          vm.diag_summary()
+                      ));
+                  }
+              }
+              if truncated {
+                  let count = TRUNCATED_COUNT.fetch_add(1, Relaxed) + 1;
+                  if count.is_power_of_two() {
+                      crate::dhlog::log(&format!(
+                          "frame {frame}: {method} hit the per-frame instruction budget and was cut short (x{count}); the picture may be incomplete\n  last calls: {}",
+                          crate::dhlog::recent_calls(10)
+                      ));
+                  }
+              }
+              let blank = match visible {
+                  Some(count) => count == 0,
+                  None => commands == 0,
+              };
+              let state: u8 = if blank { 1 } else { 2 };
+              let changed = LAST_BLANK.swap(state, Relaxed) != state;
+              if frame <= 3 || changed || frame % 600 == 0 {
+                  let what = if blank { "BLANK" } else { "has content" };
+                  let hint = if commands == 0 {
+                      "\n  HINT: the game issued no GLES commands this frame. Check 'vm:' above: no draw thread, no surface callback or nothing queued means nothing is drawing; a draw thread that never yields shows up as budget hits."
+                  } else {
+                      ""
+                  };
+                  crate::dhlog::log(&format!(
+                      "frame {frame}: {what}; {method}; GLES commands {commands} [{}]; rendered pixels {pixels}; gpu bytes {gpu_bytes}; visible pixels {visible:?}\n  vm: {}\n  auto-stubs: {}{hint}",
+                      gles_summary(vm.framework.gles.commands()),
+                      vm.diag_summary(),
+                      crate::dhlog::stub_top(8)
+                  ));
+              }
+          }
+
+          '''
+          s = s[:a] + new_fn + s[b:]
+          s = sub1(s, '''        let truncated = self.vm.take_frame_truncated();''', '''        let truncated = self.vm.take_frame_truncated();''', 'runtime truncated local') if '        let truncated = self.vm.take_frame_truncated();' in s else s
+          old_call = '''        note_frame(
+                      frame,
+                      method,
+                      error_text.as_deref(),
+                      commands,
+                      pixels,
+                      gpu_bytes,
+                      visible,
+                      self.vm.take_frame_truncated(),
+                  );'''
+          new_call = '''        let truncated = self.vm.take_frame_truncated();
+                  note_frame(
+                      frame,
+                      method,
+                      error_text.as_deref(),
+                      commands,
+                      pixels,
+                      gpu_bytes,
+                      visible,
+                      truncated,
+                      &self.vm,
+                  );'''
+          s = sub1(s, old_call, new_call, 'runtime note_frame call')
+          write('src/runtime.rs', s)
+
+          # ------------------------------------------------------------------ iOS: DHScreenView.m
+          s = read('ios/DHScreenView.m')
+          s = sub1(s, '#include <math.h>\n', '''#include <math.h>
+
+          // DH_DIAG2: write to Documents/donuthle.log through the core's logger
+          #define DHLOGF(...) donuthle_log_write([[NSString stringWithFormat:__VA_ARGS__] UTF8String])
+          static unsigned dhClears, dhDraws, dhQuads;
+          ''', 'screen header')
+          s = sub1(s, '    _needClear = YES;\n    _dirtyStorage = NO;\n}', '''    _needClear = YES;
+              _dirtyStorage = NO;
+              GLenum fbStatus = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
+              DHLOGF(@"storage rebuilt: backing %dx%d, gpu=%d, framebuffer status 0x%x (0x8cd5 = complete), glError 0x%x%@",
+                     (int)_bw, (int)_bh, (int)_gpu, (unsigned)fbStatus, (unsigned)glGetError(),
+                     (_bw <= 0 || _bh <= 0) ? @"  <-- ZERO-SIZE BACKING STORE: nothing can be drawn" : (fbStatus != GL_FRAMEBUFFER_COMPLETE_OES ? @"  <-- FRAMEBUFFER INCOMPLETE: black screen" : @""));
+          }''', 'rebuildStorage')
+          s = sub1(s, '''                case OP_CLEAR: [self replayClear:p]; break;
+                          case OP_DRAW: [self replayDraw:p]; break;
+                          case OP_PIXEL_QUAD: [self replayQuad:p]; break;''', '''                case OP_CLEAR: dhClears++; [self replayClear:p]; break;
+                          case OP_DRAW: dhDraws++; [self replayDraw:p]; break;
+                          case OP_PIXEL_QUAD: dhQuads++; [self replayQuad:p]; break;''', 'replay counters')
+          s = sub1(s, '''    size_t pending = donuthle_gpu_pending();
+              if (pending == 0) return;''', '''    static unsigned dhTicks = 0, dhIdle = 0, dhNoEnd = 0, dhErrLogs = 0;
+              static int dhLastEmpty = -1;
+              size_t pending = donuthle_gpu_pending();
+              if (pending == 0) {
+                  dhIdle++;
+                  if (dhIdle == 150 || dhIdle == 1500) DHLOGF(@"tickGPU: the core produced no GPU ops for %u display ticks (launch still running, core stuck, or it renders nothing)", dhIdle);
+                  return;
+              }
+              dhIdle = 0;''', 'tickGPU head')
+          s = sub1(s, '    if (prevEnd == 0) return;                         // no complete frame yet',
+           '''    if (prevEnd == 0) {                               // no complete frame yet
+                  if (++dhNoEnd <= 5) DHLOGF(@"tickGPU: took %zu bytes but no frame is complete (OP_FRAME_END missing); the game frame probably failed before finishing", n);
+                  return;
+              }
+              dhClears = dhDraws = dhQuads = 0;''', 'prevEnd')
+          s = sub1(s, '''    glBindRenderbufferOES(GL_RENDERBUFFER_OES, _rbo);
+              [_ctx presentRenderbuffer:GL_RENDERBUFFER_OES];
+          }
+
+          - (void)stopPresenting {''', '''    glBindRenderbufferOES(GL_RENDERBUFFER_OES, _rbo);
+              [_ctx presentRenderbuffer:GL_RENDERBUFFER_OES];
+              dhTicks++;
+              GLenum dhErr = glGetError();
+              int empty = (dhDraws + dhQuads == 0) ? 1 : 0;
+              BOOL emptyChanged = (empty != dhLastEmpty);
+              dhLastEmpty = empty;
+              if (dhTicks <= 3 || emptyChanged || (dhErr != GL_NO_ERROR && dhErrLogs++ < 20)) {
+                  DHLOGF(@"tickGPU #%u: %zu bytes, viewport %ux%u, backing %dx%d, clears %u draws %u quads %u, glError 0x%x%@",
+                         dhTicks, n, (unsigned)_vw, (unsigned)_vh, (int)_bw, (int)_bh, dhClears, dhDraws, dhQuads, (unsigned)dhErr,
+                         empty ? @"  <-- frame replayed with NO draw ops (only clears): screen will be the clear color" : @"");
+              }
+          }
+
+          - (void)stopPresenting {''', 'tickGPU tail')
+          write('ios/DHScreenView.m', s)
+
+          # ------------------------------------------------------------------ iOS: DHRunner.m
+          s = read('ios/DHRunner.m')
+          if '#define DHLOGF' not in s:
+              i = s.index('@implementation')
+              s = s[:i] + '#define DHLOGF(...) donuthle_log_write([[NSString stringWithFormat:__VA_ARGS__] UTF8String])\n\n' + s[i:]
+          s = sub1(s, '        const double frame = 1.0 / 30.0;\n', '''        const double frame = 1.0 / 30.0;
+                  // DH_DIAG2: heartbeat + presenter-stall detection
+                  NSTimeInterval hbStart = [NSDate timeIntervalSinceReferenceDate];
+                  unsigned hbFrames = 0, hbBeats = 0;
+                  double hbWorst = 0, hbSum = 0;
+                  uint32_t hbCmds = 0;
+                  NSTimeInterval stallSince = 0;
+                  BOOL stallLogged = NO;
+          ''', 'runner vars')
+          s = sub1(s, '''                while (!_stop && donuthle_gpu_pending() > 6u * 1024 * 1024) [NSThread sleepForTimeInterval:0.004];
+                          NSTimeInterval t0 = [NSDate timeIntervalSinceReferenceDate];
+                          donuthle_render_frame(320, 480);
+                          NSTimeInterval spent = [NSDate timeIntervalSinceReferenceDate] - t0;''', '''                while (!_stop && donuthle_gpu_pending() > 6u * 1024 * 1024) {
+                              NSTimeInterval nowS = [NSDate timeIntervalSinceReferenceDate];
+                              if (stallSince == 0) stallSince = nowS;
+                              if (!stallLogged && nowS - stallSince > 2.0) {
+                                  stallLogged = YES;
+                                  DHLOGF(@"runner: waiting for the presenter for >2s (%zu bytes of GPU ops pending): the display link is not consuming frames (view not on screen, app backgrounded, or GL context lost)", donuthle_gpu_pending());
+                              }
+                              [NSThread sleepForTimeInterval:0.004];
+                          }
+                          stallSince = 0;
+                          NSTimeInterval t0 = [NSDate timeIntervalSinceReferenceDate];
+                          hbCmds = donuthle_render_frame(320, 480);
+                          NSTimeInterval spent = [NSDate timeIntervalSinceReferenceDate] - t0;
+                          hbFrames++; hbSum += spent; if (spent > hbWorst) hbWorst = spent;
+                          NSTimeInterval beatSpan = (t0 + spent) - hbStart;
+                          if (beatSpan >= (hbBeats < 12 ? 5.0 : 30.0)) {
+                              DHLOGF(@"runner: %u frames in %.1fs (avg %.1f ms, worst %.1f ms), last frame GLES commands %u, gpu pending %zu bytes",
+                                     hbFrames, beatSpan, hbSum * 1000.0 / MAX(1u, hbFrames), hbWorst * 1000.0, hbCmds, donuthle_gpu_pending());
+                              hbStart = t0 + spent; hbFrames = 0; hbSum = 0; hbWorst = 0; hbBeats++;
+                          }''', 'runner loop')
+          write('ios/DHRunner.m', s)
+          print('diagnostics applied')
           __DH_PY28__
-          python3 /tmp/log_fix.py
-
-      - name: Software Canvas/Bitmap for lockCanvas games (drawColor, drawRect, drawBitmap src/dst, createBitmap crop/Matrix, Canvas(Bitmap))
-        run: |
-          set -e
-          mkdir -p src/vm
-          cat > src/vm/canvas.rs <<'__DH_RS__'
-          //! Software bitmaps + android.graphics.Canvas for apps that draw through
-          //! SurfaceHolder.lockCanvas() (e.g. Armored Strike's RSLSurfaceView thread).
-          //!
-          //! * Every Bitmap gets a CPU pixel buffer on first use (decoded from its asset, or transparent).
-          //! * Canvas(Bitmap) draws into that buffer; the screen canvas draws textured quads through the GLES backend.
-          //! * Bitmap.createBitmap (crop / Matrix scale+rotate), createScaledBitmap, get/setPixel(s), eraseColor.
-          //! * Canvas.drawColor / drawRect / drawBitmap(x,y) / drawBitmap(src,dst) with Paint alpha.
-          //! Text, lines, paths and ovals are logged once and ignored for now.
-          use super::*;
-          use std::sync::Mutex;
-
-          const CLEAR_COLOR_BUFFER: u32 = 0x4000;
-          const MAX_DIM: i64 = 4096;
-          const TRANSPARENT: Rgba8 = Rgba8 {
-              r: 0,
-              g: 0,
-              b: 0,
-              a: 0,
-          };
-
-          #[derive(Debug, Clone)]
-          pub(super) struct CpuBitmap {
-              pub(super) w: u32,
-              pub(super) h: u32,
-              pub(super) px: Vec<Rgba8>,
-              /// GL texture id, 0 = not uploaded yet.
-              pub(super) tex: u32,
-              pub(super) dirty: bool,
-          }
-
-          fn pack_argb(c: Rgba8) -> i32 {
-              (((c.a as u32) << 24) | ((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32) as i32
-          }
-
-          fn blend_over(dst: Rgba8, src: Rgba8) -> Rgba8 {
-              let sa = src.a as u32;
-              if sa == 255 {
-                  return src;
-              }
-              if sa == 0 {
-                  return dst;
-              }
-              let da = dst.a as u32;
-              let out_a = sa + da * (255 - sa) / 255;
-              if out_a == 0 {
-                  return TRANSPARENT;
-              }
-              let mix = |s: u8, d: u8| -> u8 {
-                  ((s as u32 * sa + d as u32 * da * (255 - sa) / 255) / out_a).min(255) as u8
-              };
-              Rgba8 {
-                  r: mix(src.r, dst.r),
-                  g: mix(src.g, dst.g),
-                  b: mix(src.b, dst.b),
-                  a: out_a.min(255) as u8,
-              }
-          }
-
-          fn tint_pixel(p: Rgba8, t: Rgba8) -> Rgba8 {
-              Rgba8 {
-                  r: ((p.r as u32 * t.r as u32) / 255) as u8,
-                  g: ((p.g as u32 * t.g as u32) / 255) as u8,
-                  b: ((p.b as u32 * t.b as u32) / 255) as u8,
-                  a: ((p.a as u32 * t.a as u32) / 255) as u8,
-              }
-          }
-
-          fn clamp_dim(v: i64) -> u32 {
-              v.clamp(1, MAX_DIM) as u32
-          }
-
-          /// Copy of the rectangle (x, y, w, h); parts outside the source stay transparent.
-          fn crop(px: &[Rgba8], sw: u32, sh: u32, x: i32, y: i32, w: i32, h: i32) -> (u32, u32, Vec<Rgba8>) {
-              let nw = clamp_dim(w as i64);
-              let nh = clamp_dim(h as i64);
-              let mut out = vec![TRANSPARENT; (nw * nh) as usize];
-              for yy in 0..nh {
-                  for xx in 0..nw {
-                      let sx = x as i64 + xx as i64;
-                      let sy = y as i64 + yy as i64;
-                      if sx >= 0 && sy >= 0 && sx < sw as i64 && sy < sh as i64 {
-                          out[(yy * nw + xx) as usize] = px[(sy as u32 * sw + sx as u32) as usize];
-                      }
-                  }
-              }
-              (nw, nh, out)
-          }
-
-          fn resize(px: &[Rgba8], sw: u32, sh: u32, nw: u32, nh: u32) -> Vec<Rgba8> {
-              let mut out = vec![TRANSPARENT; (nw * nh) as usize];
-              for yy in 0..nh {
-                  let sy = ((yy as u64 * sh as u64) / nh as u64).min(sh as u64 - 1) as u32;
-                  for xx in 0..nw {
-                      let sx = ((xx as u64 * sw as u64) / nw as u64).min(sw as u64 - 1) as u32;
-                      out[(yy * nw + xx) as usize] = px[(sy * sw + sx) as usize];
-                  }
-              }
-              out
-          }
-
-          /// Scale (negative = flip) then rotate clockwise by `rot_deg`, nearest neighbour.
-          fn transform(px: &[Rgba8], w: u32, h: u32, sx: f32, sy: f32, rot_deg: f32) -> (u32, u32, Vec<Rgba8>) {
-              let sx = if sx.abs() < 1e-4 { 1.0 } else { sx };
-              let sy = if sy.abs() < 1e-4 { 1.0 } else { sy };
-              let cw = w as f32 * sx.abs();
-              let ch = h as f32 * sy.abs();
-              let r = rot_deg.to_radians();
-              let (s, c) = (r.sin(), r.cos());
-              let nw = clamp_dim((cw * c.abs() + ch * s.abs()).round() as i64);
-              let nh = clamp_dim((cw * s.abs() + ch * c.abs()).round() as i64);
-              let mut out = vec![TRANSPARENT; (nw * nh) as usize];
-              for y in 0..nh {
-                  for x in 0..nw {
-                      let dx = x as f32 + 0.5 - nw as f32 / 2.0;
-                      let dy = y as f32 + 0.5 - nh as f32 / 2.0;
-                      let ux = c * dx + s * dy;
-                      let uy = -s * dx + c * dy;
-                      let fx = ux / sx + w as f32 / 2.0;
-                      let fy = uy / sy + h as f32 / 2.0;
-                      if fx >= 0.0 && fy >= 0.0 && fx < w as f32 && fy < h as f32 {
-                          out[(y * nw + x) as usize] = px[(fy as u32 * w + fx as u32) as usize];
-                      }
-                  }
-              }
-              (nw, nh, out)
-          }
-
-          fn opt_object(args: &[Value], index: usize) -> Option<ObjectId> {
-              match args.get(index) {
-                  Some(Value::Object(id)) => Some(*id),
-                  _ => None,
-              }
-          }
-
-          fn log_once(kind: &str) {
-              static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
-              if let Ok(mut seen) = SEEN.lock() {
-                  if !seen.iter().any(|name| name == kind) {
-                      seen.push(kind.to_owned());
-                      crate::dhlog::log(&format!("canvas op not supported yet, ignored: {kind}"));
-                  }
-              }
-          }
-
-          impl<'a> Vm<'a> {
-              fn new_cpu_bitmap(&mut self, w: u32, h: u32, px: Vec<Rgba8>) -> ObjectId {
-                  let id = self.alloc_bitmap(w as i32, h as i32);
-                  self.cpu_bitmaps.insert(
-                      id,
-                      CpuBitmap {
-                          w,
-                          h,
-                          px,
-                          tex: 0,
-                          dirty: true,
-                      },
-                  );
-                  id
-              }
-
-              /// Make sure `bitmap` has pixel data: decode its asset file, else a transparent buffer.
-              fn ensure_cpu_bitmap(&mut self, bitmap: ObjectId) -> bool {
-                  if self.cpu_bitmaps.contains_key(&bitmap) {
-                      return true;
-                  }
-                  let is_bitmap = matches!(
-                      self.heap_object(bitmap),
-                      Some(HeapObject::Instance { class_name, .. }) if class_name.as_str() == "Landroid/graphics/Bitmap;"
-                  );
-                  if !is_bitmap {
-                      return false;
-                  }
-                  let decoded = self
-                      .object_field_string(bitmap, "path")
-                      .and_then(|path| {
-                          self.framework
-                              .assets
-                              .as_ref()
-                              .and_then(|assets| assets.image(&path).ok())
-                      });
-                  let entry = match decoded {
-                      Some(image) => CpuBitmap {
-                          w: image.width.max(1),
-                          h: image.height.max(1),
-                          px: image.pixels,
-                          tex: 0,
-                          dirty: true,
-                      },
-                      None => {
-                          let w = clamp_dim(self.object_field_int(bitmap, "width").unwrap_or(1) as i64);
-                          let h = clamp_dim(self.object_field_int(bitmap, "height").unwrap_or(1) as i64);
-                          CpuBitmap {
-                              w,
-                              h,
-                              px: vec![TRANSPARENT; (w * h) as usize],
-                              tex: 0,
-                              dirty: true,
-                          }
-                      }
-                  };
-                  if entry.px.len() != (entry.w * entry.h) as usize {
-                      return false;
-                  }
-                  self.cpu_bitmaps.insert(bitmap, entry);
-                  true
-              }
-
-              fn bitmap_texture(&mut self, bitmap: ObjectId) -> u32 {
-                  if !self.ensure_cpu_bitmap(bitmap) {
-                      return 0;
-                  }
-                  let Some(entry) = self.cpu_bitmaps.get_mut(&bitmap) else {
-                      return 0;
-                  };
-                  let gles = &mut self.framework.gles;
-                  if entry.tex == 0 {
-                      entry.tex = gles.upload_texture(entry.w, entry.h, &entry.px);
-                      entry.dirty = false;
-                  } else if entry.dirty {
-                      gles.bind_texture(0x0DE1, entry.tex);
-                      gles.tex_image_2d(entry.w, entry.h, &entry.px);
-                      entry.dirty = false;
-                  }
-                  entry.tex
-              }
-
-              fn canvas_xform(&self, canvas: ObjectId, target: Option<ObjectId>) -> [f32; 4] {
-                  if target.is_some() {
-                      [
-                          self.object_field_float(canvas, "tx").unwrap_or(0.0),
-                          self.object_field_float(canvas, "ty").unwrap_or(0.0),
-                          self.object_field_float(canvas, "sx").unwrap_or(1.0),
-                          self.object_field_float(canvas, "sy").unwrap_or(1.0),
-                      ]
-                  } else {
-                      let s = self.canvas_state;
-                      [s.x, s.y, s.scale_x, s.scale_y]
-                  }
-              }
-
-              fn set_canvas_xform(&mut self, canvas: ObjectId, v: [f32; 4]) {
-                  self.set_object_field(canvas, "tx", Value::Float(v[0]));
-                  self.set_object_field(canvas, "ty", Value::Float(v[1]));
-                  self.set_object_field(canvas, "sx", Value::Float(v[2]));
-                  self.set_object_field(canvas, "sy", Value::Float(v[3]));
-              }
-
-              fn paint_argb(&self, paint: Option<ObjectId>) -> i32 {
-                  paint
-                      .and_then(|p| self.object_field_int(p, "color"))
-                      .unwrap_or(-16_777_216)
-              }
-
-              fn fill_rect_cpu(&mut self, bitmap: ObjectId, x: f32, y: f32, w: f32, h: f32, color: Rgba8) {
-                  if !self.ensure_cpu_bitmap(bitmap) {
-                      return;
-                  }
-                  let Some(b) = self.cpu_bitmaps.get_mut(&bitmap) else {
-                      return;
-                  };
-                  let x0 = (x.min(x + w).round() as i64).clamp(0, b.w as i64);
-                  let x1 = (x.max(x + w).round() as i64).clamp(0, b.w as i64);
-                  let y0 = (y.min(y + h).round() as i64).clamp(0, b.h as i64);
-                  let y1 = (y.max(y + h).round() as i64).clamp(0, b.h as i64);
-                  for yy in y0..y1 {
-                      for xx in x0..x1 {
-                          let i = (yy * b.w as i64 + xx) as usize;
-                          b.px[i] = blend_over(b.px[i], color);
-                      }
-                  }
-                  b.dirty = true;
-              }
-
-              fn draw_bitmap_region(
-                  &mut self,
-                  canvas: ObjectId,
-                  target: Option<ObjectId>,
-                  bitmap: ObjectId,
-                  src: [i32; 4],
-                  dst: [f32; 4],
-                  tint: Rgba8,
-              ) {
-                  if !self.ensure_cpu_bitmap(bitmap) {
-                      return;
-                  }
-                  let [tx, ty, sx, sy] = self.canvas_xform(canvas, target);
-                  let x = tx + dst[0] * sx;
-                  let y = ty + dst[1] * sy;
-                  let w = dst[2] * sx;
-                  let h = dst[3] * sy;
-                  if w.abs() < 0.01 || h.abs() < 0.01 {
-                      return;
-                  }
-                  let (bw, bh) = match self.cpu_bitmaps.get(&bitmap) {
-                      Some(b) => (b.w as f32, b.h as f32),
-                      None => return,
-                  };
-                  let sl = (src[0] as f32).clamp(0.0, bw);
-                  let st = (src[1] as f32).clamp(0.0, bh);
-                  let sr = (src[2] as f32).clamp(0.0, bw);
-                  let sb = (src[3] as f32).clamp(0.0, bh);
-                  if sr <= sl || sb <= st {
-                      return;
-                  }
-                  match target {
-                      None => {
-                          let tex = self.bitmap_texture(bitmap);
-                          if tex == 0 {
-                              return;
-                          }
-                          let gles = &mut self.framework.gles;
-                          gles.enable(crate::gles::BLEND);
-                          gles.blend_func(crate::gles::SRC_ALPHA, crate::gles::ONE_MINUS_SRC_ALPHA);
-                          gles.draw_textured_region_pixels(
-                              x,
-                              y,
-                              w,
-                              h,
-                              tex,
-                              sl / bw,
-                              st / bh,
-                              sr / bw,
-                              sb / bh,
-                              tint,
-                          );
-                      }
-                      Some(dst_bitmap) => {
-                          if !self.ensure_cpu_bitmap(dst_bitmap) {
-                              return;
-                          }
-                          let source = match self.cpu_bitmaps.get(&bitmap) {
-                              Some(b) => b.clone(),
-                              None => return,
-                          };
-                          let Some(dst_buf) = self.cpu_bitmaps.get_mut(&dst_bitmap) else {
-                              return;
-                          };
-                          let ix0 = (x.min(x + w).floor() as i64).clamp(0, dst_buf.w as i64);
-                          let ix1 = (x.max(x + w).ceil() as i64).clamp(0, dst_buf.w as i64);
-                          let iy0 = (y.min(y + h).floor() as i64).clamp(0, dst_buf.h as i64);
-                          let iy1 = (y.max(y + h).ceil() as i64).clamp(0, dst_buf.h as i64);
-                          for yy in iy0..iy1 {
-                              for xx in ix0..ix1 {
-                                  let u = (xx as f32 + 0.5 - x) / w;
-                                  let v = (yy as f32 + 0.5 - y) / h;
-                                  if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
-                                      continue;
-                                  }
-                                  let spx = ((sl + u * (sr - sl)) as u32).min(source.w - 1);
-                                  let spy = ((st + v * (sb - st)) as u32).min(source.h - 1);
-                                  let p = tint_pixel(source.px[(spy * source.w + spx) as usize], tint);
-                                  let i = (yy * dst_buf.w as i64 + xx) as usize;
-                                  dst_buf.px[i] = blend_over(dst_buf.px[i], p);
-                              }
-                          }
-                          dst_buf.dirty = true;
-                      }
-                  }
-              }
-
-              /// Bitmap / Canvas / Matrix / Paint(alpha) handling. `Ok(None)` = not handled here.
-              pub(super) fn dispatch_canvas(
-                  &mut self,
-                  class_name: &str,
-                  method_name: &str,
-                  args: &[Value],
-              ) -> Result<Option<Value>, VmError> {
-                  match class_name {
-                      "Landroid/graphics/Canvas;" => self.canvas_call(method_name, args),
-                      "Landroid/graphics/Bitmap;" => self.bitmap_call(method_name, args),
-                      "Landroid/graphics/Matrix;" => self.matrix_call(method_name, args),
-                      "Landroid/graphics/Paint;" | "Landroid/text/TextPaint;" => {
-                          self.paint_call(method_name, args)
-                      }
-                      _ => Ok(None),
-                  }
-              }
-
-              fn paint_call(&mut self, method_name: &str, args: &[Value]) -> Result<Option<Value>, VmError> {
-                  let Some(paint) = opt_object(args, 0) else {
-                      return Ok(None);
-                  };
-                  let color = self.object_field_int(paint, "color").unwrap_or(-16_777_216) as u32;
-                  match method_name {
-                      "setAlpha" => {
-                          let alpha = (int_arg(args, 1)? as u32) & 0xff;
-                          let value = (color & 0x00ff_ffff) | (alpha << 24);
-                          self.set_object_field(paint, "color", Value::Int(value as i32));
-                          Ok(Some(Value::Void))
-                      }
-                      "getAlpha" => Ok(Some(Value::Int((color >> 24) as i32))),
-                      "setARGB" => {
-                          let value = (((int_arg(args, 1)? as u32) & 0xff) << 24)
-                              | (((int_arg(args, 2)? as u32) & 0xff) << 16)
-                              | (((int_arg(args, 3)? as u32) & 0xff) << 8)
-                              | ((int_arg(args, 4)? as u32) & 0xff);
-                          self.set_object_field(paint, "color", Value::Int(value as i32));
-                          Ok(Some(Value::Void))
-                      }
-                      _ => Ok(None),
-                  }
-              }
-
-              fn matrix_call(&mut self, method_name: &str, args: &[Value]) -> Result<Option<Value>, VmError> {
-                  let Some(matrix) = opt_object(args, 0) else {
-                      return Ok(None);
-                  };
-                  let sx = self.object_field_float(matrix, "sx").unwrap_or(1.0);
-                  let sy = self.object_field_float(matrix, "sy").unwrap_or(1.0);
-                  let rot = self.object_field_float(matrix, "rot").unwrap_or(0.0);
-                  match method_name {
-                      "<init>" | "reset" => {
-                          self.set_object_field(matrix, "sx", Value::Float(1.0));
-                          self.set_object_field(matrix, "sy", Value::Float(1.0));
-                          self.set_object_field(matrix, "rot", Value::Float(0.0));
-                          Ok(Some(Value::Void))
-                      }
-                      "preScale" | "postScale" | "setScale" => {
-                          let ax = float_arg(args, 1)?;
-                          let ay = float_arg(args, 2)?;
-                          let (nx, ny) = if method_name == "setScale" {
-                              (ax, ay)
-                          } else {
-                              (sx * ax, sy * ay)
-                          };
-                          self.set_object_field(matrix, "sx", Value::Float(nx));
-                          self.set_object_field(matrix, "sy", Value::Float(ny));
-                          Ok(Some(Value::Int(1)))
-                      }
-                      "preRotate" | "postRotate" | "setRotate" => {
-                          let degrees = float_arg(args, 1)?;
-                          let value = if method_name == "setRotate" {
-                              degrees
-                          } else {
-                              rot + degrees
-                          };
-                          self.set_object_field(matrix, "rot", Value::Float(value));
-                          Ok(Some(Value::Int(1)))
-                      }
-                      "setValues" => {
-                          if let Some(array) = opt_object(args, 1) {
-                              let mut v = [1.0f32, 0.0, 0.0, 0.0, 1.0];
-                              if let Some(HeapObject::Array { values, .. }) = self.heap_object(array) {
-                                  for (slot, value) in v.iter_mut().zip(values.iter()) {
-                                      *slot = match value {
-                                          Value::Float(f) => *f,
-                                          Value::Double(d) => *d as f32,
-                                          Value::Int(i) => *i as f32,
-                                          _ => *slot,
-                                      };
-                                  }
-                              }
-                              // row-major 3x3: [scaleX, skewX, transX, skewY, scaleY, ...]
-                              let nx = (v[0] * v[0] + v[3] * v[3]).sqrt();
-                              let ny = (v[1] * v[1] + v[4] * v[4]).sqrt();
-                              self.set_object_field(matrix, "sx", Value::Float(if v[0] < 0.0 { -nx } else { nx }));
-                              self.set_object_field(matrix, "sy", Value::Float(if v[4] < 0.0 { -ny } else { ny }));
-                              self.set_object_field(matrix, "rot", Value::Float(v[3].atan2(v[0]).to_degrees()));
-                          }
-                          Ok(Some(Value::Void))
-                      }
-                      "preTranslate" | "postTranslate" | "setTranslate" | "preSkew" | "postSkew" => {
-                          Ok(Some(Value::Int(1)))
-                      }
-                      "setSkew" => Ok(Some(Value::Void)),
-                      _ => Ok(None),
-                  }
-              }
-
-              fn bitmap_call(&mut self, method_name: &str, args: &[Value]) -> Result<Option<Value>, VmError> {
-                  match method_name {
-                      "createBitmap" => {
-                          if let Some(source) = opt_object(args, 0) {
-                              if !self.ensure_cpu_bitmap(source) {
-                                  return Ok(None);
-                              }
-                              let (sw, sh) = match self.cpu_bitmaps.get(&source) {
-                                  Some(b) => (b.w, b.h),
-                                  None => return Ok(None),
-                              };
-                              let (x, y, w, h) = if args.len() >= 5 {
-                                  (
-                                      int_arg(args, 1)?,
-                                      int_arg(args, 2)?,
-                                      int_arg(args, 3)?,
-                                      int_arg(args, 4)?,
-                                  )
-                              } else {
-                                  (0, 0, sw as i32, sh as i32)
-                              };
-                              let (mut nw, mut nh, mut px) = match self.cpu_bitmaps.get(&source) {
-                                  Some(b) => crop(&b.px, sw, sh, x, y, w, h),
-                                  None => return Ok(None),
-                              };
-                              if args.len() >= 7 {
-                                  if let Some(matrix) = opt_object(args, 5) {
-                                      let msx = self.object_field_float(matrix, "sx").unwrap_or(1.0);
-                                      let msy = self.object_field_float(matrix, "sy").unwrap_or(1.0);
-                                      let mrot = self.object_field_float(matrix, "rot").unwrap_or(0.0);
-                                      if (msx - 1.0).abs() > 1e-4 || (msy - 1.0).abs() > 1e-4 || mrot.abs() > 1e-4 {
-                                          let (tw, th, tp) = transform(&px, nw, nh, msx, msy, mrot);
-                                          nw = tw;
-                                          nh = th;
-                                          px = tp;
-                                      }
-                                  }
-                              }
-                              let id = self.new_cpu_bitmap(nw, nh, px);
-                              return Ok(Some(Value::Object(id)));
-                          }
-                          if let (Some(Value::Int(w)), Some(Value::Int(h))) = (args.first(), args.get(1)) {
-                              let nw = clamp_dim(*w as i64);
-                              let nh = clamp_dim(*h as i64);
-                              let id = self.new_cpu_bitmap(nw, nh, vec![TRANSPARENT; (nw * nh) as usize]);
-                              return Ok(Some(Value::Object(id)));
-                          }
-                          Ok(None)
-                      }
-                      "createScaledBitmap" => {
-                          let Some(source) = opt_object(args, 0) else {
-                              return Ok(None);
-                          };
-                          if !self.ensure_cpu_bitmap(source) {
-                              return Ok(None);
-                          }
-                          let nw = clamp_dim(int_arg(args, 1)? as i64);
-                          let nh = clamp_dim(int_arg(args, 2)? as i64);
-                          let px = match self.cpu_bitmaps.get(&source) {
-                              Some(b) => resize(&b.px, b.w, b.h, nw, nh),
-                              None => return Ok(None),
-                          };
-                          let id = self.new_cpu_bitmap(nw, nh, px);
-                          Ok(Some(Value::Object(id)))
-                      }
-                      "getPixel" | "setPixel" | "eraseColor" | "getPixels" | "setPixels" => {
-                          let Some(bitmap) = opt_object(args, 0) else {
-                              return Ok(None);
-                          };
-                          if !self.ensure_cpu_bitmap(bitmap) {
-                              return Ok(None);
-                          }
-                          match method_name {
-                              "getPixel" => {
-                                  let x = int_arg(args, 1)?;
-                                  let y = int_arg(args, 2)?;
-                                  let value = match self.cpu_bitmaps.get(&bitmap) {
-                                      Some(b) if x >= 0 && y >= 0 && (x as u32) < b.w && (y as u32) < b.h => {
-                                          pack_argb(b.px[(y as u32 * b.w + x as u32) as usize])
-                                      }
-                                      _ => 0,
-                                  };
-                                  Ok(Some(Value::Int(value)))
-                              }
-                              "setPixel" => {
-                                  let x = int_arg(args, 1)?;
-                                  let y = int_arg(args, 2)?;
-                                  let color = unpack_argb_color(int_arg(args, 3)? as u32);
-                                  if let Some(b) = self.cpu_bitmaps.get_mut(&bitmap) {
-                                      if x >= 0 && y >= 0 && (x as u32) < b.w && (y as u32) < b.h {
-                                          let i = (y as u32 * b.w + x as u32) as usize;
-                                          b.px[i] = color;
-                                          b.dirty = true;
-                                      }
-                                  }
-                                  Ok(Some(Value::Void))
-                              }
-                              "eraseColor" => {
-                                  let color = unpack_argb_color(int_arg(args, 1)? as u32);
-                                  if let Some(b) = self.cpu_bitmaps.get_mut(&bitmap) {
-                                      for p in b.px.iter_mut() {
-                                          *p = color;
-                                      }
-                                      b.dirty = true;
-                                  }
-                                  Ok(Some(Value::Void))
-                              }
-                              "getPixels" => {
-                                  // (int[] pixels, int offset, int stride, int x, int y, int w, int h)
-                                  let array = object_arg(args, 1)?;
-                                  let offset = int_arg(args, 2)?.max(0) as usize;
-                                  let stride = int_arg(args, 3)?.max(0) as usize;
-                                  let x = int_arg(args, 4)?;
-                                  let y = int_arg(args, 5)?;
-                                  let w = int_arg(args, 6)?.max(0);
-                                  let h = int_arg(args, 7)?.max(0);
-                                  if let (Some(b), Some(HeapObject::Array { values, .. })) =
-                                      (self.cpu_bitmaps.get(&bitmap), self.heap.get_mut(array as usize))
-                                  {
-                                      for row in 0..h {
-                                          for col in 0..w {
-                                              let sx = x + col;
-                                              let sy = y + row;
-                                              let idx = offset + row as usize * stride + col as usize;
-                                              if sx >= 0
-                                                  && sy >= 0
-                                                  && (sx as u32) < b.w
-                                                  && (sy as u32) < b.h
-                                                  && idx < values.len()
-                                              {
-                                                  values[idx] = Value::Int(pack_argb(
-                                                      b.px[(sy as u32 * b.w + sx as u32) as usize],
-                                                  ));
-                                              }
-                                          }
-                                      }
-                                  }
-                                  Ok(Some(Value::Void))
-                              }
-                              _ => {
-                                  // setPixels(int[] pixels, int offset, int stride, int x, int y, int w, int h)
-                                  let array = object_arg(args, 1)?;
-                                  let offset = int_arg(args, 2)?.max(0) as usize;
-                                  let stride = int_arg(args, 3)?.max(0) as usize;
-                                  let x = int_arg(args, 4)?;
-                                  let y = int_arg(args, 5)?;
-                                  let w = int_arg(args, 6)?.max(0);
-                                  let h = int_arg(args, 7)?.max(0);
-                                  let source: Vec<i32> = match self.heap_object(array) {
-                                      Some(HeapObject::Array { values, .. }) => values
-                                          .iter()
-                                          .map(|v| match v {
-                                              Value::Int(i) => *i,
-                                              _ => 0,
-                                          })
-                                          .collect(),
-                                      _ => Vec::new(),
-                                  };
-                                  if let Some(b) = self.cpu_bitmaps.get_mut(&bitmap) {
-                                      for row in 0..h {
-                                          for col in 0..w {
-                                              let dx = x + col;
-                                              let dy = y + row;
-                                              let idx = offset + row as usize * stride + col as usize;
-                                              if dx >= 0
-                                                  && dy >= 0
-                                                  && (dx as u32) < b.w
-                                                  && (dy as u32) < b.h
-                                                  && idx < source.len()
-                                              {
-                                                  b.px[(dy as u32 * b.w + dx as u32) as usize] =
-                                                      unpack_argb_color(source[idx] as u32);
-                                              }
-                                          }
-                                      }
-                                      b.dirty = true;
-                                  }
-                                  Ok(Some(Value::Void))
-                              }
-                          }
-                      }
-                      _ => Ok(None),
-                  }
-              }
-
-              fn canvas_call(&mut self, method_name: &str, args: &[Value]) -> Result<Option<Value>, VmError> {
-                  let Some(canvas) = opt_object(args, 0) else {
-                      return Ok(None);
-                  };
-                  let target = self.object_field_object(canvas, "target");
-                  match method_name {
-                      "<init>" => {
-                          if let Some(bitmap) = opt_object(args, 1) {
-                              self.set_object_field(canvas, "target", Value::Object(bitmap));
-                          }
-                          Ok(Some(Value::Void))
-                      }
-                      "setBitmap" => {
-                          let value = match opt_object(args, 1) {
-                              Some(bitmap) => Value::Object(bitmap),
-                              None => Value::Null,
-                          };
-                          self.set_object_field(canvas, "target", value);
-                          Ok(Some(Value::Void))
-                      }
-                      "getWidth" | "getHeight" if target.is_some() => {
-                          let bitmap = target.unwrap_or(0);
-                          let size = if self.ensure_cpu_bitmap(bitmap) {
-                              self.cpu_bitmaps.get(&bitmap).map(|b| (b.w, b.h))
-                          } else {
-                              None
-                          };
-                          let (w, h) = size.unwrap_or((1, 1));
-                          let size = if method_name == "getWidth" { w } else { h };
-                          Ok(Some(Value::Int(size as i32)))
-                      }
-                      "save" if target.is_some() => {
-                          let state = self.canvas_xform(canvas, target);
-                          let stack = self.canvas_stacks.entry(canvas).or_default();
-                          stack.push(state);
-                          Ok(Some(Value::Int(stack.len() as i32)))
-                      }
-                      "restore" if target.is_some() => {
-                          let state = self.canvas_stacks.get_mut(&canvas).and_then(|stack| stack.pop());
-                          if let Some(state) = state {
-                              self.set_canvas_xform(canvas, state);
-                          }
-                          Ok(Some(Value::Void))
-                      }
-                      "translate" if target.is_some() => {
-                          let [tx, ty, sx, sy] = self.canvas_xform(canvas, target);
-                          let nx = tx + float_arg(args, 1)? * sx;
-                          let ny = ty + float_arg(args, 2)? * sy;
-                          self.set_canvas_xform(canvas, [nx, ny, sx, sy]);
-                          Ok(Some(Value::Void))
-                      }
-                      "scale" if target.is_some() => {
-                          let [tx, ty, sx, sy] = self.canvas_xform(canvas, target);
-                          let nsx = sx * float_arg(args, 1)?;
-                          let nsy = sy * float_arg(args, 2)?;
-                          self.set_canvas_xform(canvas, [tx, ty, nsx, nsy]);
-                          Ok(Some(Value::Void))
-                      }
-                      "drawColor" => {
-                          let color = unpack_argb_color(int_arg(args, 1)? as u32);
-                          match target {
-                              Some(bitmap) => {
-                                  if self.ensure_cpu_bitmap(bitmap) {
-                                      if let Some(b) = self.cpu_bitmaps.get_mut(&bitmap) {
-                                          for p in b.px.iter_mut() {
-                                              *p = blend_over(*p, color);
-                                          }
-                                          b.dirty = true;
-                                      }
-                                  }
-                              }
-                              None => {
-                                  let (w, h) = self.framework.surface_size;
-                                  let gles = &mut self.framework.gles;
-                                  if color.a == 255 {
-                                      gles.clear_color(color);
-                                      gles.clear_mask(CLEAR_COLOR_BUFFER);
-                                  } else {
-                                      gles.disable(0x0DE1);
-                                      gles.enable(crate::gles::BLEND);
-                                      gles.blend_func(crate::gles::SRC_ALPHA, crate::gles::ONE_MINUS_SRC_ALPHA);
-                                      gles.draw_quad_pixels(0.0, 0.0, w as f32, h as f32, color);
-                                  }
-                              }
-                          }
-                          Ok(Some(Value::Void))
-                      }
-                      "drawRect" => {
-                          let (l, t, r, b, paint) = if let Some(rect) = opt_object(args, 1) {
-                              let v = self.rect_values(rect);
-                              (v[0], v[1], v[2], v[3], opt_object(args, 2))
-                          } else {
-                              (
-                                  float_arg(args, 1)?,
-                                  float_arg(args, 2)?,
-                                  float_arg(args, 3)?,
-                                  float_arg(args, 4)?,
-                                  opt_object(args, 5),
-                              )
-                          };
-                          let color = unpack_argb_color(self.paint_argb(paint) as u32);
-                          let [tx, ty, sx, sy] = self.canvas_xform(canvas, target);
-                          let x = tx + l * sx;
-                          let y = ty + t * sy;
-                          let w = (r - l) * sx;
-                          let h = (b - t) * sy;
-                          match target {
-                              Some(bitmap) => self.fill_rect_cpu(bitmap, x, y, w, h, color),
-                              None => {
-                                  let gles = &mut self.framework.gles;
-                                  gles.disable(0x0DE1);
-                                  gles.enable(crate::gles::BLEND);
-                                  gles.blend_func(crate::gles::SRC_ALPHA, crate::gles::ONE_MINUS_SRC_ALPHA);
-                                  gles.draw_quad_pixels(x, y, w, h, color);
-                              }
-                          }
-                          Ok(Some(Value::Void))
-                      }
-                      "drawBitmap" => {
-                          let Some(bitmap) = opt_object(args, 1) else {
-                              return Ok(Some(Value::Void));
-                          };
-                          if !self.ensure_cpu_bitmap(bitmap) {
-                              return Ok(Some(Value::Void));
-                          }
-                          let (bw, bh) = match self.cpu_bitmaps.get(&bitmap) {
-                              Some(b) => (b.w as i32, b.h as i32),
-                              None => return Ok(Some(Value::Void)),
-                          };
-                          let rect_variant = matches!(args.get(2), Some(Value::Object(_)) | Some(Value::Null));
-                          let (src, dst, paint) = if rect_variant {
-                              let src = match opt_object(args, 2) {
-                                  Some(rect) => {
-                                      let v = self.rect_values(rect);
-                                      [v[0] as i32, v[1] as i32, v[2] as i32, v[3] as i32]
-                                  }
-                                  None => [0, 0, bw, bh],
-                              };
-                              let dst = match opt_object(args, 3) {
-                                  Some(rect) => self.rect_values(rect),
-                                  None => [0.0, 0.0, bw as f32, bh as f32],
-                              };
-                              (
-                                  src,
-                                  [dst[0], dst[1], dst[2] - dst[0], dst[3] - dst[1]],
-                                  opt_object(args, 4),
-                              )
-                          } else {
-                              (
-                                  [0, 0, bw, bh],
-                                  [float_arg(args, 2)?, float_arg(args, 3)?, bw as f32, bh as f32],
-                                  opt_object(args, 4),
-                              )
-                          };
-                          let alpha = match paint {
-                              Some(_) => (self.paint_argb(paint) as u32 >> 24) as u8,
-                              None => 255,
-                          };
-                          let tint = Rgba8 {
-                              r: 255,
-                              g: 255,
-                              b: 255,
-                              a: alpha,
-                          };
-                          self.draw_bitmap_region(canvas, target, bitmap, src, dst, tint);
-                          Ok(Some(Value::Void))
-                      }
-                      "drawText" | "drawLine" | "drawOval" | "drawPath" | "drawRoundRect" | "drawCircle"
-                      | "drawPoint" | "drawARGB" | "drawRGB" => {
-                          log_once(method_name);
-                          Ok(Some(Value::Void))
-                      }
-                      _ => Ok(None),
-                  }
-              }
-          }
-          __DH_RS__
-          cat > /tmp/canvas_fix.py <<'__DH_PY29__'
-          # Software Canvas/Bitmap (src/vm/canvas.rs is written by the previous shell lines): hooks it into the VM.
-          import sys
-          p = 'src/vm.rs'
-          s = open(p).read()
-          if 'mod canvas;' in s:
-              print('already patched'); sys.exit(0)
-          def once(a, b):
-              global s
-              if s.count(a) != 1:
-                  sys.exit('anchor missing or ambiguous (%d): %r' % (s.count(a), a[:80]))
-              s = s.replace(a, b, 1)
-          once('use crate::Rgba8;\n', 'use crate::Rgba8;\n\nmod canvas;\n')
-          once('    view_touch_listeners: HashMap<ObjectId, ObjectId>,\n',
-               '    view_touch_listeners: HashMap<ObjectId, ObjectId>,\n'
-               '    /// CPU pixel buffers of android.graphics.Bitmap objects (see vm/canvas.rs).\n'
-               '    cpu_bitmaps: HashMap<ObjectId, canvas::CpuBitmap>,\n'
-               '    /// save()/restore() stacks of canvases that draw into a Bitmap.\n'
-               '    canvas_stacks: HashMap<ObjectId, Vec<[f32; 4]>>,\n')
-          once('            view_touch_listeners: HashMap::new(),\n',
-               '            view_touch_listeners: HashMap::new(),\n'
-               '            cpu_bitmaps: HashMap::new(),\n'
-               '            canvas_stacks: HashMap::new(),\n')
-          once('        if class_name.starts_with("Landroid/")\n            && matches!(\n',
-               '        // Software Canvas / Bitmap / Matrix / Paint alpha (games that draw via SurfaceHolder.lockCanvas)\n'
-               '        match self.dispatch_canvas(class_name, method_name, args) {\n'
-               '            Ok(Some(value)) => return Ok(value),\n'
-               '            Ok(None) => {}\n'
-               '            Err(error) => return Err(error),\n'
-               '        }\n'
-               '        if class_name.starts_with("Landroid/")\n            && matches!(\n')
-          open(p, 'w').write(s)
-          print('vm.rs patched')
-          __DH_PY29__
-          python3 /tmp/canvas_fix.py
+          python3 /tmp/blackscreen_fix.py
+          python3 /tmp/diag_fix.py
 
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
