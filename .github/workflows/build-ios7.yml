@@ -6,10 +6,11 @@ name: Build DonutHLE iOS 7 (armv7)
 #   - generic boot: falls back to the app's own View (onDraw/onDrawFrame/render) instead of failing with "no ApplicationListener or TinySantaView"
 #   - Dalvik fixes: instance-of width, goto/32, packed/sparse-switch (fixes "register v56 is outside the frame")
 #   - slice::as_chunks compat (the crate needs Rust 1.88 otherwise), zip without C-dependent features
-#   - black screen: per-call instruction budget, failed frames are still published (iOS draws only frames ending in
-#     OP_FRAME_END). Diagnostics in Documents/donuthle.log: VM stack + last calls on every frame error, per-frame GLES
-#     digest and VM state (threads/callbacks), auto-stub summary, GL framebuffer status/errors, draw-op counts per tick,
-#     presenter stall detection and a runner heartbeat.
+#   - black screen: per-call instruction budget; failed frames are still published (iOS draws only frames ending in
+#     OP_FRAME_END); real System.currentTimeMillis + "time warp" for draw threads (sleep advances a virtual clock instead
+#     of ending the slice) so frame limiters like Armored Strike's RSLSurfaceView$a.run() reach their draw code.
+#     Diagnostics in Documents/donuthle.log: VM stack + last calls on frame errors, per-frame GLES digest, VM state,
+#     auto-stub summary, GL framebuffer status/errors, draw-op counts per tick, presenter stalls, runner heartbeat.
 # Then: Rust staticlib for armv7-apple-ios7 (-Zbuild-std) + Theos app, cross-compiled on Linux. Outputs .ipa and .deb.
 # Toolchain/SDK steps follow ioskvm's ios.yml (Theos + L1ghtmann vanilla clang + iPhoneOS 9.3 SDK).
 
@@ -5080,7 +5081,7 @@ jobs:
           __DH_PY26__
           python3 /tmp/notify_fix.py
 
-      - name: Fix black screen + root-cause diagnostics (donuthle.log)
+      - name: Fix black screen (clock + time warp for draw threads) + diagnostics (donuthle.log)
         run: |
           set -e
           cat > /tmp/blackscreen_fix.py <<'__DH_PY27__'
@@ -5675,8 +5676,84 @@ jobs:
           write('ios/DHRunner.m', s)
           print('diagnostics applied')
           __DH_PY28__
+          cat > /tmp/clock_fix.py <<'__DH_PY29__'
+          # Armored Strike (and any RSL-style game) never drew because of time:
+          #  * System.currentTimeMillis() returned a constant 0, so "elapsed since last frame" never reached gameTimerRate
+          #  * the cooperative scheduler restarts run() every frame and the frame limiter's prologue resets its timer,
+          #    and sleep() ended the slice, so the loop could never get past its own frame limiter
+          # Fix: a real clock plus a "time warp": inside a draw-thread slice, sleep(ms) advances a virtual clock and returns
+          # instead of yielding (bounded), so the loop reaches its draw code; unlockCanvasAndPost still ends the slice.
+          import sys
+
+          def read(p): return open(p).read()
+          def sub1(s, old, new, name, count=1):
+              if s.count(old) != count:
+                  sys.exit(f'anchor problem: {name}: expected {count}, found {s.count(old)}')
+              return s.replace(old, new)
+
+          s = read('src/vm.rs')
+          if 'time_warp_ms' in s:
+              print('clock fix already applied'); sys.exit(0)
+
+          s = sub1(s, '    in_thread_slice: bool,\n', '    in_thread_slice: bool,\n    time_warp_ms: i64,\n    slice_sleeps: u32,\n', 'fields')
+          s = sub1(s, '            in_thread_slice: false,\n', '            in_thread_slice: false,\n            time_warp_ms: 0,\n            slice_sleeps: 0,\n', 'init')
+          s = sub1(s, '            self.in_thread_slice = true;\n', '            self.in_thread_slice = true;\n            self.slice_sleeps = 0;\n', 'slice start')
+          s = sub1(s, '                "currentTimeMillis" => return Ok(Value::Long(0)),',
+                      '                "currentTimeMillis" => return Ok(Value::Long(self.virtual_now_ms())),', 'currentTimeMillis')
+          s = sub1(s, '            return Ok(Value::Long(clock.elapsed().as_nanos() as i64));',
+                      '            return Ok(Value::Long(\n                clock.elapsed().as_nanos() as i64 + self.time_warp_ms * 1_000_000,\n            ));', 'nanoTime')
+          s = sub1(s, '''        if self.in_thread_slice
+                      && matches!(
+                          (class_name, method_name),
+                          ("Ljava/lang/Object;", "wait")''', '''        if class_name == "Landroid/os/SystemClock;"
+                      && matches!(method_name, "uptimeMillis" | "elapsedRealtime" | "currentThreadTimeMillis")
+                  {
+                      return Ok(Value::Long(self.virtual_now_ms() - VIRTUAL_EPOCH_MS));
+                  }
+                  if self.in_thread_slice
+                      && matches!(
+                          (class_name, method_name),
+                          ("Ljava/lang/Thread;", "sleep") | ("Landroid/os/SystemClock;", "sleep")
+                      )
+                  {
+                      // Time warp (see top of clock fix): pretend the sleep happened instead of ending the slice.
+                      let milliseconds = match args.first() {
+                          Some(Value::Long(value)) => *value,
+                          Some(Value::Int(value)) => i64::from(*value),
+                          _ => 0,
+                      }
+                      .clamp(0, 10_000);
+                      if self.time_warp_ms == 0 && milliseconds > 0 {
+                          crate::dhlog::log(&format!(
+                              "time warp: sleep({milliseconds} ms) inside a draw-thread slice now advances a virtual clock instead of ending the slice (the game's frame limiter needs time to pass)"
+                          ));
+                      }
+                      self.time_warp_ms += milliseconds;
+                      self.slice_sleeps += 1;
+                      if self.slice_sleeps <= 64 {
+                          return Ok(Value::Void);
+                      }
+                      // too many sleeps without presenting a frame: fall through and yield
+                  }
+                  if self.in_thread_slice
+                      && matches!(
+                          (class_name, method_name),
+                          ("Ljava/lang/Object;", "wait")''', 'sleep warp')
+          s = sub1(s, '    fn diag_class_of(&self, id: ObjectId) -> String {', '''    /// Wall-clock-like milliseconds: real elapsed time plus the time-warp offset.
+              fn virtual_now_ms(&self) -> i64 {
+                  let clock = NANO_TIME_START.get_or_init(std::time::Instant::now);
+                  VIRTUAL_EPOCH_MS + clock.elapsed().as_millis() as i64 + self.time_warp_ms
+              }
+
+              fn diag_class_of(&self, id: ObjectId) -> String {''', 'virtual_now_ms')
+          s = sub1(s, 'static NANO_TIME_START: OnceLock<std::time::Instant> = OnceLock::new();',
+                      'static NANO_TIME_START: OnceLock<std::time::Instant> = OnceLock::new();\nconst VIRTUAL_EPOCH_MS: i64 = 1_700_000_000_000;', 'epoch const')
+          open('src/vm.rs', 'w').write(s)
+          print('clock fix applied')
+          __DH_PY29__
           python3 /tmp/blackscreen_fix.py
           python3 /tmp/diag_fix.py
+          python3 /tmp/clock_fix.py
 
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
