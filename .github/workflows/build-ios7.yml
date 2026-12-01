@@ -10,6 +10,8 @@ name: Build DonutHLE iOS 7 (armv7)
 #     OP_FRAME_END); real System.currentTimeMillis + "time warp" for draw threads; ArrayList.remove/set/contains/...;
 #     a failing draw-thread slice no longer kills the thread; Class.getSimpleName/getName; Canvas.drawColor and
 #     Paint.setARGB/setAlpha (were silently ignored); ViewGroup.getChildCount, LayoutInflater.from/inflate.
+#   - blank/black picture: the reason (frame/thread error, no draw calls, no session, GL problem) is shown on screen as a
+#     red banner after ~3 s, not only written to the log (donuthle_screen_problem() + DHGameViewController).
 #     Diagnostics in Documents/donuthle.log: VM stack + last calls on frame/thread errors, per-frame GLES digest, VM state,
 #     auto-stub summary, GL framebuffer status/errors, draw-op counts per tick, presenter stalls, runner heartbeat.
 # Then: Rust staticlib for armv7-apple-ios7 (-Zbuild-std) + Theos app, cross-compiled on Linux. Outputs .ipa and .deb.
@@ -6057,6 +6059,269 @@ jobs:
           python3 /tmp/clock_fix.py
           python3 /tmp/list_fix.py
           python3 /tmp/canvas_fix.py
+
+      - name: Show the reason on screen when the picture is blank (core problem channel + red banner)
+        run: |
+          set -e
+          cat > /tmp/screen_problem_fix.py <<'__DH_PY40__'
+          # On-screen problem report: when the picture is blank/black the game shows WHY instead of staying silently black.
+          # Core (Rust) keeps two short strings: a CAUSE (frame/thread/render error, panic) and a SYMPTOM (blank frame, no session).
+          # donuthle_screen_problem() returns them; DHScreenView adds its own display-side findings (framebuffer, no frames, clear-only).
+          # DHGameViewController polls once a second and shows a red banner after the problem has persisted for 3 polls.
+          import sys
+
+
+          def edit(path, pairs):
+              s = open(path).read()
+              if 'DH_SCREEN_PROBLEM' in s:
+                  print(path + ': already patched')
+                  return
+              for name, old, new in pairs:
+                  n = s.count(old)
+                  if n != 1:
+                      sys.exit(f'anchor problem in {path}: {name}: expected 1, found {n}')
+                  s = s.replace(old, new, 1)
+              open(path, 'w').write(s)
+              print(path + ': patched')
+
+
+          # ---------------------------------------------------------------- Rust: dhlog.rs
+          s = open('src/dhlog.rs').read()
+          if 'DH_SCREEN_PROBLEM' not in s:
+              s += r'''
+          // DH_SCREEN_PROBLEM: short, human-readable reason for a black/blank screen, polled by the iOS shell.
+          static PROBLEM_CAUSE: Mutex<String> = Mutex::new(String::new());
+          static PROBLEM_SYMPTOM: Mutex<String> = Mutex::new(String::new());
+
+          /// First line of `text`, at most `max` characters.
+          pub fn one_line(text: &str, max: usize) -> String {
+              text.lines().next().unwrap_or("").chars().take(max).collect()
+          }
+
+          /// Innermost frames of the last error's call stack, e.g. `A.run > B.draw > C.load`.
+          pub fn error_where() -> String {
+              let stack = last_error_context();
+              let parts: Vec<&str> = stack.split(" > ").filter(|p| !p.is_empty()).collect();
+              parts[parts.len().saturating_sub(3)..].join(" > ")
+          }
+
+          /// Why something failed (an error or panic). Stays until a frame with content is drawn.
+          pub fn set_cause(message: String) {
+              if let Ok(mut slot) = PROBLEM_CAUSE.lock() {
+                  *slot = message;
+              }
+          }
+
+          /// What is wrong with the picture (blank frame, no session). Replaced every frame.
+          pub fn set_symptom(message: String) {
+              if let Ok(mut slot) = PROBLEM_SYMPTOM.lock() {
+                  *slot = message;
+              }
+          }
+
+          pub fn clear_problem() {
+              if let Ok(mut slot) = PROBLEM_CAUSE.lock() {
+                  slot.clear();
+              }
+              if let Ok(mut slot) = PROBLEM_SYMPTOM.lock() {
+                  slot.clear();
+              }
+          }
+
+          fn problem_text() -> String {
+              let cause = PROBLEM_CAUSE.lock().map(|s| s.clone()).unwrap_or_default();
+              let symptom = PROBLEM_SYMPTOM.lock().map(|s| s.clone()).unwrap_or_default();
+              match (symptom.is_empty(), cause.is_empty()) {
+                  (true, true) => String::new(),
+                  (false, true) => symptom,
+                  (true, false) => cause,
+                  (false, false) => format!("{symptom}\nCause: {cause}"),
+              }
+          }
+
+          /// Reason the screen is blank, or an empty string when everything is fine. Free with `donuthle_free_string`.
+          #[no_mangle]
+          pub extern "C" fn donuthle_screen_problem() -> *mut c_char {
+              CString::new(problem_text().replace('\0', " "))
+                  .unwrap_or_default()
+                  .into_raw()
+          }
+          '''
+              hook = 'write_line(&format!("PANIC: {info}"), false);\n'
+              if s.count(hook) != 1:
+                  sys.exit('dhlog.rs: panic hook anchor missing')
+              s = s.replace(hook, hook + '        set_cause(format!("PANIC: {}", one_line(&info.to_string(), 300)));\n', 1)
+              open('src/dhlog.rs', 'w').write(s)
+              print('src/dhlog.rs: patched')
+
+          # ---------------------------------------------------------------- Rust: runtime.rs (per-frame verdict)
+          edit('src/runtime.rs', [
+              ('frame error',
+               '    if let Some(message) = error {\n        let mut last = LAST_FRAME_ERROR\n',
+               '    // DH_SCREEN_PROBLEM\n'
+               '    if let Some(message) = error {\n'
+               '        crate::dhlog::set_cause(format!(\n'
+               '            "{method} failed: {} [{}]",\n'
+               '            crate::dhlog::one_line(message, 300),\n'
+               '            crate::dhlog::error_where()\n'
+               '        ));\n'
+               '        let mut last = LAST_FRAME_ERROR\n'),
+              ('blank verdict',
+               '    let state: u8 = if blank { 1 } else { 2 };\n',
+               '    if blank {\n'
+               '        let detail = match visible {\n'
+               '            Some(count) => format!("visible pixels {count}"),\n'
+               '            None => format!("GLES commands {commands}"),\n'
+               '        };\n'
+               '        crate::dhlog::set_symptom(format!(\n'
+               '            "The game is running but frame {frame} is blank ({detail}).{}{}",\n'
+               '            if commands == 0 {\n'
+               '                " It made no GLES calls: no draw thread/surface callback is running, or it is stuck."\n'
+               '            } else {\n'
+               '                ""\n'
+               '            },\n'
+               '            if truncated {\n'
+               '                " The frame hit the instruction budget (draw loop too slow or stuck)."\n'
+               '            } else {\n'
+               '                ""\n'
+               '            }\n'
+               '        ));\n'
+               '    } else if error.is_none() {\n'
+               '        crate::dhlog::clear_problem();\n'
+               '    }\n'
+               '    let state: u8 = if blank { 1 } else { 2 };\n'),
+          ])
+
+          # ---------------------------------------------------------------- Rust: vm.rs (draw-thread errors)
+          edit('src/vm.rs', [
+              ('thread error',
+               '                    if n <= 5 || n.is_power_of_two() {\n'
+               '                        crate::dhlog::log(&format!(\n'
+               '                            "thread {} run() FAILED',
+               '                    // DH_SCREEN_PROBLEM\n'
+               '                    crate::dhlog::set_cause(format!(\n'
+               '                        "thread {} failed: {} [{}]",\n'
+               '                        self.diag_class_of(thread),\n'
+               '                        crate::dhlog::one_line(&error.to_string(), 300),\n'
+               '                        crate::dhlog::error_where()\n'
+               '                    ));\n'
+               '                    if n <= 5 || n.is_power_of_two() {\n'
+               '                        crate::dhlog::log(&format!(\n'
+               '                            "thread {} run() FAILED'),
+          ])
+
+          # ---------------------------------------------------------------- Rust: lib.rs (render_frame error / no session)
+          edit('src/lib.rs', [
+              ('no session',
+               '    let Some(session) = runtime.session.as_mut() else {\n        clear_framebuffer();\n        return 0;\n    };\n    match session.render_current_frame() {',
+               '    // DH_SCREEN_PROBLEM\n'
+               '    let Some(session) = runtime.session.as_mut() else {\n'
+               '        crate::dhlog::set_symptom(\n'
+               '            "Launch reported success but no game session exists (nothing was started), so there is nothing to draw."\n'
+               '                .to_owned(),\n'
+               '        );\n'
+               '        clear_framebuffer();\n        return 0;\n    };\n    match session.render_current_frame() {'),
+              ('render error',
+               '            // Keep the last published picture; only log (de-duplicated).\n',
+               '            // Keep the last published picture; only log (de-duplicated).\n'
+               '            crate::dhlog::set_cause(format!(\n'
+               '                "render_frame error: {}",\n'
+               '                crate::dhlog::one_line(&format!("{error:#}"), 300)\n'
+               '            ));\n'),
+          ])
+
+          # ---------------------------------------------------------------- iOS: bridge header
+          edit('ios/DHBridge.h', [
+              ('decl',
+               'void donuthle_log_dump(void);\n',
+               'void donuthle_log_dump(void);\nchar *donuthle_screen_problem(void); // DH_SCREEN_PROBLEM: "" when fine, else why the screen is blank\n'),
+          ])
+
+          # ---------------------------------------------------------------- iOS: DHScreenView (display-side findings)
+          edit('ios/DHScreenView.h', [
+              ('prop',
+               '- (void)stopPresenting;\n',
+               '// DH_SCREEN_PROBLEM: what the display side found wrong (nil when fine). Read from the main thread.\n'
+               '@property (nonatomic, copy) NSString *problem;\n'
+               '- (void)stopPresenting;\n'),
+          ])
+          edit('ios/DHScreenView.m', [
+              ('storage',
+               '(_bw <= 0 || _bh <= 0) ? @"  <-- ZERO-SIZE BACKING STORE: nothing can be drawn" : (fbStatus != GL_FRAMEBUFFER_COMPLETE_OES ? @"  <-- FRAMEBUFFER INCOMPLETE: black screen" : @""));\n',
+               '(_bw <= 0 || _bh <= 0) ? @"  <-- ZERO-SIZE BACKING STORE: nothing can be drawn" : (fbStatus != GL_FRAMEBUFFER_COMPLETE_OES ? @"  <-- FRAMEBUFFER INCOMPLETE: black screen" : @""));\n'
+               '    // DH_SCREEN_PROBLEM\n'
+               '    if (_bw <= 0 || _bh <= 0) self.problem = @"Display: the GL surface has zero size, nothing can be drawn.";\n'
+               '    else if (fbStatus != GL_FRAMEBUFFER_COMPLETE_OES)\n'
+               '        self.problem = [NSString stringWithFormat:@"Display: GL framebuffer is incomplete (status 0x%x).", (unsigned)fbStatus];\n'),
+              ('idle',
+               '        if (dhIdle == 150 || dhIdle == 1500) DHLOGF(@"tickGPU: the core produced no GPU ops for %u display ticks (launch still running, core stuck, or it renders nothing)", dhIdle);\n',
+               '        if (dhIdle == 150 || dhIdle == 1500) DHLOGF(@"tickGPU: the core produced no GPU ops for %u display ticks (launch still running, core stuck, or it renders nothing)", dhIdle);\n'
+               '        if (dhIdle >= 90) self.problem = [NSString stringWithFormat:@"Display: the core has produced no frames for %u s (stuck, or the game has no draw loop).", dhIdle / 30];\n'),
+              ('frame arrived',
+               '    dhIdle = 0;\n    size_t want = pending',
+               '    dhIdle = 0;\n    self.problem = nil;                               // re-evaluated below for this frame\n    size_t want = pending'),
+              ('no end',
+               '        if (++dhNoEnd <= 5) DHLOGF(@"tickGPU: took %zu bytes but no frame is complete (OP_FRAME_END missing); the game frame probably failed before finishing", n);\n',
+               '        if (++dhNoEnd <= 5) DHLOGF(@"tickGPU: took %zu bytes but no frame is complete (OP_FRAME_END missing); the game frame probably failed before finishing", n);\n'
+               '        self.problem = @"Display: the game frame never finished (OP_FRAME_END missing), so nothing can be shown.";\n'),
+              ('clear only',
+               '    int empty = (dhDraws + dhQuads == 0) ? 1 : 0;\n',
+               '    int empty = (dhDraws + dhQuads == 0) ? 1 : 0;\n'
+               '    if (empty) self.problem = [NSString stringWithFormat:@"Display: frames contain no draw calls (%u clears only), so the screen is just the clear colour.", dhClears];\n'),
+          ])
+
+          # ---------------------------------------------------------------- iOS: DHGameViewController (banner)
+          edit('ios/DHGameViewController.m', [
+              ('ivars',
+               '    NSTimer *_watch;\n',
+               '    NSTimer *_watch;\n    UILabel *_problemBanner;      // DH_SCREEN_PROBLEM\n    NSTimer *_problemTimer;\n    int _problemStreak;\n'),
+              ('start timer',
+               '    donuthle_log_write("main thread: launch result received");\n    _status.hidden = YES;\n',
+               '    donuthle_log_write("main thread: launch result received");\n    _status.hidden = YES;\n'
+               '    if (!failed && !_problemTimer)\n'
+               '        _problemTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(problemTick:) userInfo:nil repeats:YES];\n'),
+              ('stop timer',
+               '    if ([self.navigationController.viewControllers containsObject:self]) return; // still on the stack\n',
+               '    if ([self.navigationController.viewControllers containsObject:self]) return; // still on the stack\n'
+               '    [_problemTimer invalidate]; _problemTimer = nil;\n'),
+              ('method',
+               '- (void)alertView:(UIAlertView *)a clickedButtonAtIndex:(NSInteger)i {',
+               '''// Once a second after a successful launch: if the core or the display reports a problem for 3 polls in a row
+          // (so normal loading screens do not flash it), put the reason on screen. It disappears when the picture recovers.
+          - (void)problemTick:(NSTimer *)t {
+              char *c = donuthle_screen_problem();
+              NSString *core = (c ? [NSString stringWithUTF8String:c] : nil) ?: @"";
+              if (c) donuthle_free_string(c);
+              NSString *view = _screen.problem ?: @"";
+              NSString *msg = core.length ? (view.length ? [core stringByAppendingFormat:@"\\n%@", view] : core) : view;
+              _problemStreak = msg.length ? _problemStreak + 1 : 0;
+              if (_problemStreak < 3) { _problemBanner.hidden = YES; return; }
+              if (msg.length > 700) msg = [[msg substringToIndex:700] stringByAppendingString:@"\\u2026"];
+              if (!_problemBanner) {
+                  _problemBanner = [[UILabel alloc] init];
+                  _problemBanner.numberOfLines = 0;
+                  _problemBanner.font = [UIFont systemFontOfSize:12];
+                  _problemBanner.textColor = [UIColor whiteColor];
+                  _problemBanner.backgroundColor = [UIColor colorWithRed:0.55 green:0.0 blue:0.0 alpha:0.9];
+                  _problemBanner.layer.cornerRadius = 6;
+                  _problemBanner.clipsToBounds = YES;
+                  _problemBanner.userInteractionEnabled = NO;
+                  _problemBanner.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+                  [self.view addSubview:_problemBanner];
+              }
+              _problemBanner.text = [NSString stringWithFormat:@"\\u26A0 Black screen: %@\\n\\nFull log: Documents/donuthle.log", msg];
+              CGFloat w = self.view.bounds.size.width - 16;
+              CGSize sz = [_problemBanner sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)];
+              _problemBanner.frame = CGRectMake(8, 8, w, MIN(sz.height + 12, self.view.bounds.size.height - 16));
+              [self.view bringSubviewToFront:_problemBanner];
+              _problemBanner.hidden = NO;
+          }
+
+          - (void)alertView:(UIAlertView *)a clickedButtonAtIndex:(NSInteger)i {'''),
+          ])
+          print('screen-problem patch applied')
+          __DH_PY40__
+          python3 /tmp/screen_problem_fix.py
 
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
