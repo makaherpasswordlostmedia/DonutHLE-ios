@@ -3997,6 +3997,113 @@ jobs:
           __DH_PY23__
           python3 /tmp/soundpool_fix.py
 
+      - name: Field.getInt from dex static values (R.drawable ids for RSL/k.a)
+        run: |
+          set -e
+          cat > /tmp/fieldint_fix.py <<'__DH_PY24__'
+          # Field.getInt() for R$* classes: RSL/k.a does `R$drawable.class.getDeclaredFields()` then `field.getInt(null)` to turn a
+          # bitmap name into a resource id. The VM ignored the dex static_values array (R ids are constants there, not clinit code), so
+          # the ids were unavailable. Parse static_values into ClassDef and answer Field.getInt/getLong/getShort from it.
+          import sys
+          def load(p):
+              return open(p).read()
+          d = load('src/dalvik.rs')
+          if 'DH_STATIC_VALUES' not in d:
+              def rep(text, old, new, name):
+                  if text.count(old) != 1:
+                      sys.exit('anchor problem: %s: expected 1, found %d' % (name, text.count(old)))
+                  return text.replace(old, new, 1)
+              d = rep(d, '    pub virtual_methods: Vec<EncodedMethod>,\n}', '    pub virtual_methods: Vec<EncodedMethod>,\n    pub static_values: Vec<i32>, // DH_STATIC_VALUES\n}', 'ClassDef struct')
+              d = rep(d, '        let _ = strings;\n', '        let static_values = parse_static_ints(reader, reader.u32(base + 28)? as usize);\n        let _ = strings;\n', 'parse_classes')
+              d = rep(d, '            virtual_methods,\n        });\n    }\n    Ok(classes)', '            virtual_methods,\n            static_values,\n        });\n    }\n    Ok(classes)', 'ClassDef literal')
+              helper = '''fn parse_static_ints(reader: &Reader<'_>, offset: usize) -> Vec<i32> {
+              // encoded_array of class_def.static_values_off; ints are sign-extended little-endian of (arg + 1) bytes.
+              let mut values = Vec::new();
+              if offset == 0 {
+                  return values;
+              }
+              let mut cursor = offset;
+              let size = match reader.leb128(&mut cursor) {
+                  Ok(size) => size,
+                  Err(_) => return values,
+              };
+              for _ in 0..size {
+                  let header = match reader.bytes.get(cursor) {
+                      Some(byte) => *byte,
+                      None => break,
+                  };
+                  cursor += 1;
+                  let kind = header & 0x1f;
+                  let arg = (header >> 5) as usize;
+                  match kind {
+                      0x1e => values.push(0),
+                      0x1f => values.push(arg as i32),
+                      0x1c | 0x1d => break,
+                      _ => {
+                          let len = arg + 1;
+                          let slice = match reader.bytes.get(cursor..cursor + len) {
+                              Some(slice) => slice,
+                              None => break,
+                          };
+                          let mut value: i64 = 0;
+                          for (i, byte) in slice.iter().enumerate() {
+                              value |= (*byte as i64) << (8 * i);
+                          }
+                          if matches!(kind, 0x00 | 0x02 | 0x04 | 0x06) {
+                              let bits = 8 * len;
+                              if bits < 64 && (value >> (bits - 1)) & 1 == 1 {
+                                  value |= -1i64 << bits;
+                              }
+                          }
+                          values.push(if matches!(kind, 0x00 | 0x02 | 0x03 | 0x04 | 0x06) { value as i32 } else { 0 });
+                          cursor += len;
+                      }
+                  }
+              }
+              values
+          }
+          '''
+              d = rep(d, 'fn parse_class_data(\n', helper + 'fn parse_class_data(\n', 'parse_class_data')
+              open('src/dalvik.rs', 'w').write(d)
+              print('patched dalvik.rs static values')
+          v = load('src/vm.rs')
+          if 'DH_FIELD_GETINT' not in v:
+              old = '''            for name in names {
+                          let field = self.alloc_instance("Ljava/lang/reflect/Field;");
+                          self.set_object_field(field, "name", Value::String(name));'''
+              new = '''            for (index, name) in names.into_iter().enumerate() {
+                          let field = self.alloc_instance("Ljava/lang/reflect/Field;");
+                          self.set_object_field(field, "name", Value::String(name));
+                          self.set_object_field(field, "declaring", Value::String(descriptor.clone()));
+                          self.set_object_field(field, "index", Value::Int(index as i32));'''
+              if v.count(old) != 1:
+                  sys.exit('anchor problem: getDeclaredFields loop: %d' % v.count(old))
+              v = v.replace(old, new, 1)
+              a = '''        if class_name == "Ljava/lang/reflect/Field;" && method_name == "getName" {'''
+              b = '''        if class_name == "Ljava/lang/reflect/Field;" && matches!(method_name, "getInt" | "getLong" | "getShort" | "getByte" | "setAccessible") {
+                      // DH_FIELD_GETINT
+                      if method_name == "setAccessible" {
+                          return Ok(Value::Void);
+                      }
+                      let receiver = object_arg(args, 0)?;
+                      let declaring = self.object_field_string(receiver, "declaring").unwrap_or_default();
+                      let index = self.object_field_int(receiver, "index").unwrap_or(0) as usize;
+                      let value = self
+                          .dex
+                          .find_class(&declaring)
+                          .and_then(|class| class.static_values.get(index).copied())
+                          .unwrap_or(0);
+                      return Ok(if method_name == "getLong" { Value::Long(value as i64) } else { Value::Int(value) });
+                  }
+          '''
+              if v.count(a) != 1:
+                  sys.exit('anchor problem: Field.getName: %d' % v.count(a))
+              v = v.replace(a, b + a, 1)
+              open('src/vm.rs', 'w').write(v)
+              print('patched vm.rs Field.getInt')
+          __DH_PY24__
+          python3 /tmp/fieldint_fix.py
+
       - name: Add launch diagnostics (Documents/donuthle.log, live boot status, launch timeout)
         run: |
           set -e
