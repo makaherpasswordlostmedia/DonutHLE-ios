@@ -3904,6 +3904,59 @@ jobs:
           __DH_PY21__
           python3 /tmp/aput_fix.py
 
+      - name: Class.getDeclaredFields / Field.getName (fixes null object reference in RSL/k->c)
+        run: |
+          set -e
+          cat > /tmp/fields_fix.py <<'__DH_PY22__'
+          # Class.getDeclaredFields()/getFields() + Field.getName(): the game (RSL/k.c) enumerates R$drawable fields by name prefix.
+          # Unimplemented -> auto-stub returned null -> `array-length` on null -> "null object reference in RSL/k->c" (the loader
+          # thread RSL/n died on every slice, so resources and sounds never loaded). Return Field objects built from the dex field table.
+          import sys
+          p = 'src/vm.rs'
+          s = open(p).read()
+          if 'Class.getDeclaredFields via dex field table' in s:
+              print('getDeclaredFields already patched'); sys.exit(0)
+          a = '''        if class_name == "Ljava/lang/Class;" && method_name == "forName" {'''
+          b = '''        if class_name == "Ljava/lang/Class;" && matches!(method_name, "getDeclaredFields" | "getFields") {
+                      // Class.getDeclaredFields via dex field table
+                      let descriptor = match args.first() {
+                          Some(Value::Object(id)) => match self.heap_object(*id) {
+                              Some(HeapObject::Class(name)) => name.clone(),
+                              _ => String::new(),
+                          },
+                          _ => String::new(),
+                      };
+                      let names: Vec<String> = self
+                          .dex
+                          .fields
+                          .iter()
+                          .filter(|field| field.class_name == descriptor)
+                          .map(|field| field.name.clone())
+                          .collect();
+                      let mut values = Vec::with_capacity(names.len());
+                      for name in names {
+                          let field = self.alloc_instance("Ljava/lang/reflect/Field;");
+                          self.set_object_field(field, "name", Value::String(name));
+                          values.push(Value::Object(field));
+                      }
+                      return Ok(Value::Object(self.alloc(HeapObject::Array {
+                          component: "Ljava/lang/reflect/Field;".to_string(),
+                          values,
+                      })));
+                  }
+                  if class_name == "Ljava/lang/reflect/Field;" && method_name == "getName" {
+                      let receiver = object_arg(args, 0)?;
+                      return Ok(Value::String(self.object_field_string(receiver, "name").unwrap_or_default()));
+                  }
+          '''
+          if s.count(a) < 1:
+              sys.exit('anchor missing: Class.forName')
+          s = s.replace(a, b + a, 1)
+          open(p, 'w').write(s)
+          print('patched Class.getDeclaredFields')
+          __DH_PY22__
+          python3 /tmp/fields_fix.py
+
       - name: Add launch diagnostics (Documents/donuthle.log, live boot status, launch timeout)
         run: |
           set -e
