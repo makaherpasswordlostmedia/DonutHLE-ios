@@ -5975,7 +5975,7 @@ jobs:
                                   Some(Value::Object(object)) => match self.heap_object(*object) {
                                       Some(HeapObject::Instance { class_name, .. }) => {
                                           let class_name = class_name.clone();
-                                          self.class_extends(&class_name, &descriptor)
+                                          self.is_assignable(&class_name, &descriptor)
                                       }
                                       _ => false,
                                   },
