@@ -7113,6 +7113,107 @@ jobs:
           __DH_PY44__
           python3 /tmp/clinit_fix.py
 
+      - name: Perf - cache bitmap textures (no PNG decode + GL upload + leak per drawBitmap)
+        run: |
+          set -e
+          cat > /tmp/texcache_fix.py <<'__DH_PY25__'
+          # PERF: Canvas.drawBitmap / render_asset decoded the PNG out of the APK, cloned ~1 MB of pixels, copied them 3 more times
+          # (tex_image_2d, texture map, GPU op stream) and made a NEW GL texture on every single draw call - and never deleted it
+          # (memory leak on a 502 MB device). Cache one texture per asset path; the iOS side keeps textures between frames.
+          # Also: the thread-slice report gate flipped between two alternating signatures (draw thread / loader thread) and so
+          # logged (with object dumps) on every slice; cap it.
+          import sys
+
+          def rep(text, old, new, name, count=1):
+              if text.count(old) != count:
+                  sys.exit('anchor problem: %s: expected %d, found %d' % (name, count, text.count(old)))
+              return text.replace(old, new)
+
+          v = open('src/vm.rs').read()
+          if 'DH_TEXTURE_CACHE' in v:
+              print('texture cache already patched'); sys.exit(0)
+
+          v = rep(v, '    static_fields: HashMap<String, Value>,\n',
+                  '    static_fields: HashMap<String, Value>,\n    texture_cache: HashMap<String, (u32, u32, u32)>, // DH_TEXTURE_CACHE\n', 'struct field')
+          v = rep(v, '            static_fields: HashMap::new(),\n',
+                  '            static_fields: HashMap::new(),\n            texture_cache: HashMap::new(),\n', 'struct init')
+
+          # Canvas.drawBitmap
+          v = rep(v, '''                        if let Some(image) = self
+                                      .framework
+                                      .assets
+                                      .as_ref()
+                                      .and_then(|assets| assets.image(&path).ok())
+                                  {
+                                      let texture = self.framework.gles.upload_texture(
+                                          image.width,
+                                          image.height,
+                                          &image.pixels,
+                                      );
+                                      let state = self.canvas_state;''',
+                  '''                        if let Some((texture, image_width, image_height)) = self.cached_texture(&path) {
+                                      let state = self.canvas_state;''', 'drawBitmap lookup')
+          v = rep(v, '''                                image.width as f32 * state.scale_x,
+                                          image.height as f32 * state.scale_y,
+                                          texture,''',
+                  '''                                image_width as f32 * state.scale_x,
+                                          image_height as f32 * state.scale_y,
+                                          texture,''', 'drawBitmap size')
+
+          # render_asset (libgdx-style sprite path)
+          start = v.index('    fn render_asset(')
+          end = v.index('    fn object_field_int(', start)
+          fn = v[start:end]
+          fn = rep(fn, '''        let Some(image) = self
+                      .framework
+                      .assets
+                      .as_ref()
+                      .and_then(|assets| assets.image(path).ok())
+                  else {
+                      return false;
+                  };
+                  let texture = self
+                      .framework
+                      .gles
+                      .upload_texture(image.width, image.height, &image.pixels);''',
+                   '''        let Some((texture, image_width, image_height)) = self.cached_texture(path) else {
+                      return false;
+                  };''', 'render_asset lookup')
+          fn = fn.replace('image.width', 'image_width').replace('image.height', 'image_height')
+          v = v[:start] + fn + v[end:]
+
+          helper = '''    /// One GL texture per asset path (decoded + uploaded once, then reused every frame).
+              fn cached_texture(&mut self, path: &str) -> Option<(u32, u32, u32)> {
+                  if let Some(entry) = self.texture_cache.get(path) {
+                      return Some(*entry);
+                  }
+                  let image = self
+                      .framework
+                      .assets
+                      .as_ref()
+                      .and_then(|assets| assets.image(path).ok())?;
+                  let texture = self
+                      .framework
+                      .gles
+                      .upload_texture(image.width, image.height, &image.pixels);
+                  let entry = (texture, image.width, image.height);
+                  self.texture_cache.insert(path.to_owned(), entry);
+                  Some(entry)
+              }
+
+          '''
+          v = rep(v, '    #[allow(clippy::too_many_arguments)]\n    fn render_asset(',
+                  helper + '    #[allow(clippy::too_many_arguments)]\n    fn render_asset(', 'helper')
+          open('src/vm.rs', 'w').write(v)
+
+          g = open('src/dhlog.rs').read()
+          g = rep(g, '    if n <= 3 || *last != signature || n % 100 == 0 {',
+                  '    if n <= 3 || (n <= 40 && *last != signature) || n % 100 == 0 {', 'slice gate')
+          open('src/dhlog.rs', 'w').write(g)
+          print('patched texture cache + slice gate')
+          __DH_PY25__
+          python3 /tmp/texcache_fix.py
+
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
           rustup toolchain install stable --profile minimal
