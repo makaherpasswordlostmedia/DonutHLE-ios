@@ -7,9 +7,9 @@ name: Build DonutHLE iOS 7 (armv7)
 #   - Dalvik fixes: instance-of width, goto/32, packed/sparse-switch (fixes "register v56 is outside the frame")
 #   - slice::as_chunks compat (the crate needs Rust 1.88 otherwise), zip without C-dependent features
 #   - black screen: per-call instruction budget; failed frames are still published (iOS draws only frames ending in
-#     OP_FRAME_END); real System.currentTimeMillis + "time warp" for draw threads (sleep advances a virtual clock instead
-#     of ending the slice); ArrayList.remove/set/contains/indexOf/add(i,e)/addAll (queue.remove(0) used to return void and
-#     kill the draw thread); a failing draw-thread slice no longer removes the thread for good.
+#     OP_FRAME_END); real System.currentTimeMillis + "time warp" for draw threads; ArrayList.remove/set/contains/...;
+#     a failing draw-thread slice no longer kills the thread; Class.getSimpleName/getName; Canvas.drawColor and
+#     Paint.setARGB/setAlpha (were silently ignored); ViewGroup.getChildCount, LayoutInflater.from/inflate.
 #     Diagnostics in Documents/donuthle.log: VM stack + last calls on frame/thread errors, per-frame GLES digest, VM state,
 #     auto-stub summary, GL framebuffer status/errors, draw-op counts per tick, presenter stalls, runner heartbeat.
 # Then: Rust staticlib for armv7-apple-ios7 (-Zbuild-std) + Theos app, cross-compiled on Linux. Outputs .ipa and .deb.
@@ -5082,7 +5082,7 @@ jobs:
           __DH_PY26__
           python3 /tmp/notify_fix.py
 
-      - name: Fix black screen (clock, time warp, ArrayList.remove, draw-thread recovery) + diagnostics (donuthle.log)
+      - name: Fix black screen (clock, time warp, ArrayList, Class names, Canvas/Paint colour) + diagnostics (donuthle.log)
         run: |
           set -e
           cat > /tmp/blackscreen_fix.py <<'__DH_PY27__'
@@ -5895,10 +5895,168 @@ jobs:
           open('src/vm.rs', 'w').write(s)
           print('list fix applied')
           __DH_PY30__
+          cat > /tmp/canvas_fix.py <<'__DH_PY31__'
+          # Next blockers on Armored Strike's path to the first frame, found from donuthle.log + bytecode:
+          #  * Class.getSimpleName/getName were not implemented -> the onSwitchToWindow runnable failed, so no window was ever
+          #    installed and the draw loop only called Thread.yield
+          #  * Canvas.drawColor (the per-frame background clear) and Paint.setARGB/setAlpha were silently ignored
+          #  * ViewGroup.getChildCount / LayoutInflater.from/inflate returned void
+          import sys
+
+          def read(p): return open(p).read()
+          def sub1(s, old, new, name, count=1):
+              if s.count(old) != count:
+                  sys.exit(f'anchor problem: {name}: expected {count}, found {s.count(old)}')
+              return s.replace(old, new)
+
+          s = read('src/vm.rs')
+          if 'DH_CANVAS_FIX' in s:
+              print('canvas fix already applied'); sys.exit(0)
+
+          # 1. getClass for more receiver kinds
+          s = sub1(s, '''            if let Some(Value::Object(id)) = args.first() {
+                          if let Some(HeapObject::Instance { class_name, .. }) = self.heap_object(*id) {
+                              return Ok(Value::Object(
+                                  self.alloc(HeapObject::Class(class_name.clone())),
+                              ));
+                          }
+                      }
+                      return Ok(Value::Null);''', '''            // DH_CANVAS_FIX
+                      if let Some(Value::Object(id)) = args.first() {
+                          let descriptor = match self.heap_object(*id) {
+                              Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                              Some(HeapObject::Collection(_)) => "Ljava/util/ArrayList;".to_owned(),
+                              Some(HeapObject::Map(_)) => "Ljava/util/HashMap;".to_owned(),
+                              Some(HeapObject::Class(_)) => "Ljava/lang/Class;".to_owned(),
+                              Some(HeapObject::String(_)) => "Ljava/lang/String;".to_owned(),
+                              _ => "Ljava/lang/Object;".to_owned(),
+                          };
+                          return Ok(Value::Object(self.alloc(HeapObject::Class(descriptor))));
+                      }
+                      return Ok(Value::Null);''', 'getClass')
+
+          # 2. Class naming methods
+          s = sub1(s, '''        if class_name == "Ljava/lang/Class;" && method_name == "getMethod" {''', '''        if class_name == "Ljava/lang/Class;"
+                      && matches!(
+                          method_name,
+                          "getName" | "getSimpleName" | "getCanonicalName" | "toString" | "isInterface"
+                              | "isArray" | "isPrimitive" | "desiredAssertionStatus" | "isInstance"
+                              | "getSuperclass"
+                      )
+                  {
+                      let receiver = object_arg(args, 0)?;
+                      let descriptor = match self.heap_object(receiver) {
+                          Some(HeapObject::Class(descriptor)) => descriptor.clone(),
+                          _ => return Err(self.error(0, 0, "Class method receiver is not a class")),
+                      };
+                      let dotted = descriptor
+                          .trim_start_matches('L')
+                          .trim_end_matches(';')
+                          .replace('/', ".");
+                      return match method_name {
+                          "getName" => Ok(Value::Object(self.alloc_string(dotted))),
+                          "getCanonicalName" => Ok(Value::Object(self.alloc_string(dotted.replace('$', ".")))),
+                          "toString" => Ok(Value::Object(self.alloc_string(format!("class {dotted}")))),
+                          "getSimpleName" => {
+                              let last = dotted.rsplit('.').next().unwrap_or("");
+                              let simple = last.rsplit('$').next().unwrap_or("");
+                              // anonymous classes (Foo$1) have an empty simple name
+                              let simple = if !simple.is_empty() && simple.chars().all(|c| c.is_ascii_digit()) {
+                                  ""
+                              } else {
+                                  simple
+                              };
+                              Ok(Value::Object(self.alloc_string(simple.to_owned())))
+                          }
+                          "isInstance" => {
+                              let matches = match args.get(1) {
+                                  Some(Value::Object(object)) => match self.heap_object(*object) {
+                                      Some(HeapObject::Instance { class_name, .. }) => {
+                                          let class_name = class_name.clone();
+                                          self.class_extends(&class_name, &descriptor)
+                                      }
+                                      _ => false,
+                                  },
+                                  _ => false,
+                              };
+                              Ok(Value::Int(i32::from(matches)))
+                          }
+                          "getSuperclass" => {
+                              let super_class = self
+                                  .dex
+                                  .find_class(&descriptor)
+                                  .and_then(|class| class.super_class.clone());
+                              Ok(match super_class {
+                                  Some(super_class) => Value::Object(self.alloc(HeapObject::Class(super_class))),
+                                  None => Value::Null,
+                              })
+                          }
+                          _ => Ok(Value::Int(0)),
+                      };
+                  }
+                  if class_name == "Ljava/lang/Class;" && method_name == "getMethod" {''', 'Class methods')
+
+          # 3. Canvas background fills
+          s = sub1(s, '                "clipRect" | "drawText" => {}', '''                "drawColor" | "drawARGB" | "drawPaint" => {
+                              let color = match method_name {
+                                  "drawColor" => int_arg(args, 1)? as u32,
+                                  "drawARGB" => {
+                                      ((int_arg(args, 1)? as u32 & 0xff) << 24)
+                                          | ((int_arg(args, 2)? as u32 & 0xff) << 16)
+                                          | ((int_arg(args, 3)? as u32 & 0xff) << 8)
+                                          | (int_arg(args, 4)? as u32 & 0xff)
+                                  }
+                                  _ => self
+                                      .object_field_int(object_arg(args, 1)?, "color")
+                                      .unwrap_or(-1) as u32,
+                              };
+                              let (width, height) = self.framework.surface_size;
+                              self.framework.gles.draw_quad_pixels(
+                                  0.0,
+                                  0.0,
+                                  width as f32,
+                                  height as f32,
+                                  unpack_argb_color(color),
+                              );
+                          }
+                          "clipRect" | "drawText" => {}''', 'Canvas drawColor')
+
+          # 4. Paint colour helpers
+          s = sub1(s, '                "setAntiAlias" | "setFakeBoldText" | "setTypeface" | "setStyle" => {', '''                "setARGB" => {
+                              let color = ((int_arg(args, 1)? as u32 & 0xff) << 24)
+                                  | ((int_arg(args, 2)? as u32 & 0xff) << 16)
+                                  | ((int_arg(args, 3)? as u32 & 0xff) << 8)
+                                  | (int_arg(args, 4)? as u32 & 0xff);
+                              self.set_object_field(receiver, "color", Value::Int(color as i32));
+                              return Ok(Value::Void);
+                          }
+                          "setAlpha" => {
+                              let current = self.object_field_int(receiver, "color").unwrap_or(-1) as u32;
+                              let color = (current & 0x00ff_ffff) | ((int_arg(args, 1)? as u32 & 0xff) << 24);
+                              self.set_object_field(receiver, "color", Value::Int(color as i32));
+                              return Ok(Value::Void);
+                          }
+                          "getAlpha" => {
+                              let current = self.object_field_int(receiver, "color").unwrap_or(-1) as u32;
+                              return Ok(Value::Int((current >> 24) as i32));
+                          }
+                          "setAntiAlias" | "setFakeBoldText" | "setTypeface" | "setStyle" => {''', 'Paint colour')
+
+          # 5. View helpers
+          s = sub1(s, '                "startAnimation" | "setAnimation" => Ok(Value::Void),', '''                "getChildCount" => Ok(Value::Int(0)),
+                          "inflate" => Ok(Value::Object(self.alloc_instance("Landroid/view/View;"))),
+                          "from" if class_name == "Landroid/view/LayoutInflater;" => Ok(Value::Object(
+                              self.alloc_instance("Landroid/view/LayoutInflater;"),
+                          )),
+                          "startAnimation" | "setAnimation" => Ok(Value::Void),''', 'View helpers')
+          open('src/vm.rs', 'w').write(s)
+          print('canvas fix applied')
+          __DH_PY31__
           python3 /tmp/blackscreen_fix.py
           python3 /tmp/diag_fix.py
           python3 /tmp/clock_fix.py
           python3 /tmp/list_fix.py
+          python3 /tmp/canvas_fix.py
 
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
