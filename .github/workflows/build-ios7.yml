@@ -6748,6 +6748,171 @@ jobs:
           __DH_PY42__
           python3 /tmp/surface_readd_fix.py
 
+      - name: Resolve dex field references to the declaring class (fixes logo freeze, RSL/b->i NPE)
+        run: |
+          set -e
+          cat > /tmp/field_resolve_fix.py <<'__DH_PY43__'
+          # DH_FIELD_RESOLVE: resolve field references to the class that DECLARES the field (Dalvik semantics).
+          # Without it `RSL/a->e` (written in a ctor) and `RSL/b->e` (read in b.i()) are two different VM keys for the same field.
+          import sys
+          MARK = 'DH_FIELD_RESOLVE'
+          path = 'src/dalvik.rs'
+          s = open(path).read()
+          if MARK in s:
+              print('already patched'); sys.exit(0)
+
+          def rep(name, old, new):
+              global s
+              n = s.count(old)
+              if n != 1:
+                  sys.exit(f'anchor problem: {name}: expected 1, found {n}')
+              s = s.replace(old, new, 1)
+
+          rep('struct', '    pub methods: Vec<MethodId>,\n    pub classes: Vec<ClassDef>,\n}\n',
+              '    pub methods: Vec<MethodId>,\n    pub classes: Vec<ClassDef>,\n    pub field_keys: Vec<String>, // DH_FIELD_RESOLVE\n}\n')
+
+          rep('ctor', '        Ok(Self {\n            header,\n            strings,\n            types,\n            prototypes: protos,\n            fields,\n            methods,\n            classes,\n        })',
+          '''        let field_keys = resolve_field_keys(&reader, class_defs_size, class_defs_off, &types, &fields, &classes);
+                  Ok(Self {
+                      header,
+                      strings,
+                      types,
+                      prototypes: protos,
+                      fields,
+                      methods,
+                      classes,
+                      field_keys,
+                  })''')
+
+          rep('field_key', '''        self.fields
+                      .get(index)
+                      .map(|field| format!("{}->{}:{}", field.class_name, field.name, field.type_name))''',
+          '''        if let Some(key) = self.field_keys.get(index) {
+                      return Some(key.clone());
+                  }
+                  self.fields
+                      .get(index)
+                      .map(|field| format!("{}->{}:{}", field.class_name, field.name, field.type_name))''')
+
+          rep('helper', 'fn parse_class_data(\n', r'''fn resolve_field_keys(
+              reader: &Reader<'_>,
+              count: usize,
+              offset: usize,
+              types: &[String],
+              fields: &[FieldId],
+              classes: &[ClassDef],
+          ) -> Vec<String> {
+              use std::collections::{BTreeMap, BTreeSet};
+              // class -> declared (name, type) pairs
+              let mut declared: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+              for index in 0..count {
+                  let base = offset + index * 32;
+                  let (Ok(type_idx), Ok(data_off)) = (reader.u32(base), reader.u32(base + 24)) else { continue };
+                  let Some(class_name) = types.get(type_idx as usize) else { continue };
+                  if data_off == 0 {
+                      continue;
+                  }
+                  let mut cursor = data_off as usize;
+                  let (Ok(statics), Ok(instances)) = (reader.leb128(&mut cursor), reader.leb128(&mut cursor)) else { continue };
+                  if reader.leb128(&mut cursor).is_err() || reader.leb128(&mut cursor).is_err() {
+                      continue;
+                  }
+                  let set = declared.entry(class_name.clone()).or_default();
+                  for group in [statics, instances] {
+                      let mut field_idx = 0u32;
+                      for _ in 0..group {
+                          let (Ok(diff), Ok(_flags)) = (reader.leb128(&mut cursor), reader.leb128(&mut cursor)) else { break };
+                          field_idx = field_idx.wrapping_add(diff);
+                          if let Some(field) = fields.get(field_idx as usize) {
+                              set.insert((field.name.clone(), field.type_name.clone()));
+                          }
+                      }
+                  }
+              }
+              let supers: BTreeMap<&str, Option<&str>> = classes
+                  .iter()
+                  .map(|class| (class.name.as_str(), class.super_class.as_deref()))
+                  .collect();
+              fields
+                  .iter()
+                  .map(|field| {
+                      let mut current: Option<&str> = Some(field.class_name.as_str());
+                      let mut owner = field.class_name.as_str();
+                      let mut guard = 0;
+                      while let Some(name) = current {
+                          guard += 1;
+                          if guard > 256 {
+                              break;
+                          }
+                          if declared
+                              .get(name)
+                              .map_or(false, |set| set.contains(&(field.name.clone(), field.type_name.clone())))
+                          {
+                              owner = name;
+                              break;
+                          }
+                          current = supers.get(name).copied().flatten();
+                      }
+                      format!("{}->{}:{}", owner, field.name, field.type_name)
+                  })
+                  .collect()
+          }
+          fn parse_class_data(
+          ''')
+          s = s.replace('pub struct DexFile {', '// ' + MARK + '\npub struct DexFile {', 1) if False else s
+          s += '\n// ' + MARK + '\n'
+          open(path, 'w').write(s)
+          print('patched')
+          __DH_PY43__
+          python3 /tmp/field_resolve_fix.py
+
+      - name: Java class-init semantics (superclass clinit first, static field access initialises declaring class)
+        run: |
+          set -e
+          cat > /tmp/clinit_fix.py <<'__DH_PY44__'
+          # DH_CLINIT_CHAIN: Java class-init semantics: superclass <clinit> runs first; sget/sput initialise the DECLARING class.
+          import sys
+          MARK='DH_CLINIT_CHAIN'
+          p='src/vm.rs'; s=open(p).read()
+          if MARK in s: print('already'); sys.exit(0)
+          def rep(n,o,w):
+              global s
+              c=s.count(o)
+              if c!=1: sys.exit(f'anchor {n}: {c}')
+              s=s.replace(o,w,1)
+          rep('super','''        if !self.initialized_classes.insert(class_name.to_owned()) {
+                      return Ok(());
+                  }
+          ''','''        if !self.initialized_classes.insert(class_name.to_owned()) {
+                      return Ok(());
+                  }
+                  // DH_CLINIT_CHAIN
+                  let dh_super = self.dex.find_class(class_name).and_then(|class| class.super_class.clone());
+                  if let Some(super_name) = dh_super {
+                      self.ensure_class_initialized(&super_name)?;
+                  }
+          ''')
+          rep('sget','''                        if let Some(field) = &field {
+                                      self.ensure_class_initialized(&field.class_name)?;
+                                  }
+                                  let value = self
+                                      .static_fields''','''                        if let Some(field) = &field {
+                                      let dh_owner = field_key.split("->").next().unwrap_or(&field.class_name).to_owned();
+                                      self.ensure_class_initialized(&dh_owner)?;
+                                  }
+                                  let value = self
+                                      .static_fields''')
+          rep('sput','''                    } else {
+                                  let value = if opcode == 0x68 || opcode == 0x6c {''','''                    } else {
+                                  let dh_owner = field_key.split("->").next().unwrap_or("").to_owned();
+                                  if !dh_owner.is_empty() {
+                                      self.ensure_class_initialized(&dh_owner)?;
+                                  }
+                                  let value = if opcode == 0x68 || opcode == 0x6c {''')
+          open(p,'w').write(s); print('patched')
+          __DH_PY44__
+          python3 /tmp/clinit_fix.py
+
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
           rustup toolchain install stable --profile minimal
