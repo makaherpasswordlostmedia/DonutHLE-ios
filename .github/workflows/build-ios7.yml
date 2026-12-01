@@ -3957,6 +3957,46 @@ jobs:
           __DH_PY22__
           python3 /tmp/fields_fix.py
 
+      - name: SoundPool shim (fixes SoundPool.load not implemented in RSL/n)
+        run: |
+          set -e
+          cat > /tmp/soundpool_fix.py <<'__DH_PY23__'
+          # android.media.SoundPool: <init>/load/play/... were not implemented, so with "Auto stub: OFF" the loader thread RSL/n
+          # (RSL/bx.c -> SoundPool.load x39) failed on every slice and the game never got past loading. No audio output yet:
+          # load() hands out sound ids, play() returns a stream id, everything else is a no-op.
+          import sys
+          p = 'src/vm.rs'
+          s = open(p).read()
+          if 'SoundPool no-audio shim' in s:
+              print('SoundPool already patched'); sys.exit(0)
+          a = '''        if class_name == "Landroid/media/MediaPlayer;" {'''
+          b = '''        if class_name == "Landroid/media/SoundPool;" {
+                      // SoundPool no-audio shim
+                      let receiver = object_arg(args, 0).unwrap_or(0);
+                      return match method_name {
+                          "load" => {
+                              let next = self.object_field_int(receiver, "next_id").unwrap_or(0) + 1;
+                              self.set_object_field(receiver, "next_id", Value::Int(next));
+                              Ok(Value::Int(next))
+                          }
+                          "play" => {
+                              let next = self.object_field_int(receiver, "next_stream").unwrap_or(0) + 1;
+                              self.set_object_field(receiver, "next_stream", Value::Int(next));
+                              Ok(Value::Int(next))
+                          }
+                          "unload" => Ok(Value::Int(1)),
+                          _ => Ok(Value::Void),
+                      };
+                  }
+          '''
+          if s.count(a) < 1:
+              sys.exit('anchor missing: MediaPlayer handler')
+          s = s.replace(a, b + a, 1)
+          open(p, 'w').write(s)
+          print('patched SoundPool shim')
+          __DH_PY23__
+          python3 /tmp/soundpool_fix.py
+
       - name: Add launch diagnostics (Documents/donuthle.log, live boot status, launch timeout)
         run: |
           set -e
