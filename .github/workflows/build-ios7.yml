@@ -10,8 +10,8 @@ name: Build DonutHLE iOS 7 (armv7)
 #     OP_FRAME_END); real System.currentTimeMillis + "time warp" for draw threads; ArrayList.remove/set/contains/...;
 #     a failing draw-thread slice no longer kills the thread; Class.getSimpleName/getName; Canvas.drawColor and
 #     Paint.setARGB/setAlpha (were silently ignored); ViewGroup.getChildCount, LayoutInflater.from/inflate.
-#   - blank/black picture: the reason (frame/thread error, no draw calls, no session, GL problem) is shown on screen as a
-#     red banner after ~3 s, not only written to the log (donuthle_screen_problem() + DHGameViewController).
+#   - blank/black picture: the reason is shown on screen as a red banner after ~3 s (donuthle_screen_problem()), and
+#     donuthle.log gets 'thread slice' reports: where the draw thread yields, call trace, hot methods, object fields.
 #     Diagnostics in Documents/donuthle.log: VM stack + last calls on frame/thread errors, per-frame GLES digest, VM state,
 #     auto-stub summary, GL framebuffer status/errors, draw-op counts per tick, presenter stalls, runner heartbeat.
 # Then: Rust staticlib for armv7-apple-ios7 (-Zbuild-std) + Theos app, cross-compiled on Linux. Outputs .ipa and .deb.
@@ -6168,23 +6168,22 @@ jobs:
                '        let mut last = LAST_FRAME_ERROR\n'),
               ('blank verdict',
                '    let state: u8 = if blank { 1 } else { 2 };\n',
-               '    if blank {\n'
+               '    // GPU mode: 16 bytes = only the FRAME_END marker (e.g. just a Viewport call), nothing was drawn.\n'
+               '    let empty_gpu = gpu_bytes > 0 && gpu_bytes <= 16;\n'
+               '    if blank || empty_gpu {\n'
                '        let detail = match visible {\n'
                '            Some(count) => format!("visible pixels {count}"),\n'
-               '            None => format!("GLES commands {commands}"),\n'
+               '            None => format!("GLES commands {commands}, GPU ops {gpu_bytes} bytes"),\n'
                '        };\n'
                '        crate::dhlog::set_symptom(format!(\n'
-               '            "The game is running but frame {frame} is blank ({detail}).{}{}",\n'
-               '            if commands == 0 {\n'
-               '                " It made no GLES calls: no draw thread/surface callback is running, or it is stuck."\n'
-               '            } else {\n'
-               '                ""\n'
-               '            },\n'
+               '            "Frame {frame} ({method}) drew nothing ({detail}).{}\\nvm: {}\\nlast calls: {}",\n'
                '            if truncated {\n'
                '                " The frame hit the instruction budget (draw loop too slow or stuck)."\n'
                '            } else {\n'
                '                ""\n'
-               '            }\n'
+               '            },\n'
+               '            vm.diag_summary(),\n'
+               '            crate::dhlog::recent_calls(6)\n'
                '        ));\n'
                '    } else if error.is_none() {\n'
                '        crate::dhlog::clear_problem();\n'
@@ -6322,6 +6321,313 @@ jobs:
           print('screen-problem patch applied')
           __DH_PY40__
           python3 /tmp/screen_problem_fix.py
+
+      - name: Deep draw-thread diagnostics (yield point, call trace, hot methods, object fields)
+        run: |
+          set -e
+          cat > /tmp/thread_diag_fix.py <<'__DH_PY41__'
+          # Deep draw-thread diagnostics (applied after the screen-problem step). Goal: find WHY a game draws nothing.
+          #  * where each cooperative thread yields (shadow stack at the yield) and how every slice ended
+          #  * a 128-entry call trace (loop body), compressed ("A x3"), plus hot-method counters since the last report
+          #  * field dump of the thread object, its target and the objects it references (loop conditions live there)
+          #  * the same "waiting at" line goes into the on-screen banner
+          # Reports are gated: first 3 slices, whenever the state changes, and every 100th slice while nothing changes.
+          import sys
+
+          MARK = 'DH_THREAD_DIAG'
+
+
+          def edit(path, pairs):
+              s = open(path).read()
+              if MARK in s:
+                  print(path + ': already patched')
+                  return
+              for name, old, new in pairs:
+                  n = s.count(old)
+                  if n != 1:
+                      sys.exit(f'anchor problem in {path}: {name}: expected 1, found {n}')
+                  s = s.replace(old, new, 1)
+              open(path, 'w').write(s)
+              print(path + ': patched')
+
+
+          # ------------------------------------------------------------------ dhlog.rs
+          DHLOG_ADD = r'''
+          // DH_THREAD_DIAG: call trace, hot-method counters, yield point and report gating for draw-thread slices.
+          const HOT_N: usize = 32768;
+          const TRACE_N: usize = 128;
+          #[allow(clippy::declare_interior_mutable_const)]
+          const ZERO32: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+          static HOT: [std::sync::atomic::AtomicU32; HOT_N] = [ZERO32; HOT_N];
+          static TRACE: [AtomicUsize; TRACE_N] = [ZERO; TRACE_N];
+          static TRACE_POS: AtomicUsize = AtomicUsize::new(0);
+          static LAST_YIELD: Mutex<String> = Mutex::new(String::new());
+          static SLICE_N: AtomicU64 = AtomicU64::new(0);
+          static SLICE_REPEAT: AtomicU64 = AtomicU64::new(0);
+          static SLICE_SIG: Mutex<String> = Mutex::new(String::new());
+
+          /// Called from `enter` for every method call (app and framework).
+          #[inline]
+          pub fn trace_call(method_index: usize) {
+              HOT[method_index % HOT_N].fetch_add(1, Ordering::Relaxed);
+              let at = TRACE_POS.fetch_add(1, Ordering::Relaxed);
+              TRACE[at % TRACE_N].store(method_index, Ordering::Relaxed);
+          }
+
+          pub fn short_class(full: &str) -> String {
+              short_name(full)
+          }
+
+          /// Most-called methods since the previous call (counters are reset). Empty when the method table is busy.
+          pub fn hot_take(limit: usize) -> String {
+              let Ok(names) = METHODS.try_lock() else {
+                  return String::new();
+              };
+              let mut hot: Vec<(usize, u32)> = Vec::new();
+              for (index, counter) in HOT.iter().enumerate() {
+                  let n = counter.swap(0, Ordering::Relaxed);
+                  if n > 0 {
+                      hot.push((index, n));
+                  }
+              }
+              hot.sort_by(|a, b| b.1.cmp(&a.1));
+              hot.iter()
+                  .take(limit)
+                  .map(|(index, n)| format!("{} x{}", short_name(&method_name(*index, &names)), n))
+                  .collect::<Vec<_>>()
+                  .join(", ")
+          }
+
+          /// The last `limit` calls, oldest first, consecutive repeats compressed: `a > b x3 > c`.
+          pub fn call_trace(limit: usize) -> String {
+              let pos = TRACE_POS.load(Ordering::Relaxed);
+              let Ok(names) = METHODS.try_lock() else {
+                  return String::new();
+              };
+              let n = limit.min(pos).min(TRACE_N);
+              let mut out: Vec<String> = Vec::new();
+              let mut last: Option<usize> = None;
+              let mut run = 0u32;
+              for k in (0..n).rev() {
+                  let index = TRACE[(pos - 1 - k) % TRACE_N].load(Ordering::Relaxed);
+                  if last == Some(index) {
+                      run += 1;
+                      continue;
+                  }
+                  if let Some(prev) = last {
+                      let name = short_name(&method_name(prev, &names));
+                      out.push(if run > 1 { format!("{name} x{run}") } else { name });
+                  }
+                  last = Some(index);
+                  run = 1;
+              }
+              if let Some(prev) = last {
+                  let name = short_name(&method_name(prev, &names));
+                  out.push(if run > 1 { format!("{name} x{run}") } else { name });
+              }
+              out.join(" > ")
+          }
+
+          /// Remembers where a cooperative thread yielded: `Thread.yield in [outer > ... > inner]`.
+          pub fn note_yield(kind: &str, depth: usize) {
+              let depth = depth.min(STACK_N - 1);
+              let Ok(names) = METHODS.try_lock() else {
+                  return;
+              };
+              let from = (depth + 1).saturating_sub(12);
+              let stack = (from..=depth)
+                  .map(|d| short_name(&method_name(STACK[d].load(Ordering::Relaxed), &names)))
+                  .collect::<Vec<_>>()
+                  .join(" > ");
+              drop(names);
+              if let Ok(mut slot) = LAST_YIELD.try_lock() {
+                  *slot = format!("{kind} in [{stack}]");
+              }
+          }
+
+          pub fn clear_yield() {
+              if let Ok(mut slot) = LAST_YIELD.try_lock() {
+                  slot.clear();
+              }
+          }
+
+          /// Where the draw thread last yielded; empty when no yield happened in its last slice.
+          pub fn last_yield() -> String {
+              LAST_YIELD.try_lock().map(|s| s.clone()).unwrap_or_default()
+          }
+
+          pub fn slice_count() -> u64 {
+              SLICE_N.load(Ordering::Relaxed)
+          }
+
+          /// `Some(n)` when this slice should be reported (n = identical slices skipped since the last report).
+          pub fn slice_gate(signature: &str) -> Option<u64> {
+              let n = SLICE_N.fetch_add(1, Ordering::Relaxed) + 1;
+              let mut last = SLICE_SIG.lock().ok()?;
+              if n <= 3 || *last != signature || n % 100 == 0 {
+                  *last = signature.to_owned();
+                  Some(SLICE_REPEAT.swap(0, Ordering::Relaxed))
+              } else {
+                  SLICE_REPEAT.fetch_add(1, Ordering::Relaxed);
+                  None
+              }
+          }
+          '''
+
+          s = open('src/dhlog.rs').read()
+          if MARK not in s:
+              s += DHLOG_ADD
+              a = '    CALLS.fetch_add(1, Ordering::Relaxed);\n    if depth < STACK_N {'
+              if s.count(a) != 1:
+                  sys.exit('dhlog.rs: enter anchor')
+              s = s.replace(a, '    CALLS.fetch_add(1, Ordering::Relaxed);\n    trace_call(method_index);\n    if depth < STACK_N {', 1)
+              b = '    write_line(&full_status(), true);\n}\n\n#[inline]\npub fn enter('
+              if s.count(b) != 1:
+                  sys.exit('dhlog.rs: launch_end anchor')
+              s = s.replace(b, '    write_line(&format!("hot methods during launch: {}", hot_take(14)), true);\n    write_line(&full_status(), true);\n}\n\n#[inline]\npub fn enter(', 1)
+              open('src/dhlog.rs', 'w').write(s)
+              print('src/dhlog.rs: patched')
+
+          # ------------------------------------------------------------------ vm.rs
+          VM_METHODS = r'''    // DH_THREAD_DIAG
+              fn diag_value(&self, value: &Value) -> String {
+                  match value {
+                      Value::Void => "void".to_owned(),
+                      Value::Null => "null".to_owned(),
+                      Value::Int(v) => v.to_string(),
+                      Value::Long(v) => format!("{v}L"),
+                      Value::Float(v) => format!("{v}f"),
+                      Value::Double(v) => format!("{v}d"),
+                      Value::String(text) => format!("{:?}", text.chars().take(40).collect::<String>()),
+                      Value::Object(id) => match self.heap_object(*id) {
+                          Some(HeapObject::Instance { class_name, .. }) => {
+                              format!("@{id}:{}", crate::dhlog::short_class(class_name))
+                          }
+                          Some(HeapObject::String(text)) | Some(HeapObject::StringBuilder(text)) => {
+                              format!("{:?}", text.chars().take(40).collect::<String>())
+                          }
+                          Some(HeapObject::Array { values, .. }) => format!("array[{}]", values.len()),
+                          Some(HeapObject::Collection(items)) => format!("list[{}]", items.len()),
+                          Some(HeapObject::Map(items)) => format!("map[{}]", items.len()),
+                          Some(HeapObject::Class(name)) => format!("class {}", crate::dhlog::short_class(name)),
+                          Some(HeapObject::Boxed(inner)) => format!("boxed({inner:?})"),
+                          Some(_) => "obj".to_owned(),
+                          None => "dangling".to_owned(),
+                      },
+                  }
+              }
+
+              /// `@id:Class{field=value, ...}` (sorted, first 40 fields). Non-instances fall back to `diag_value`.
+              fn diag_object(&self, id: ObjectId) -> String {
+                  let Some(HeapObject::Instance { class_name, fields }) = self.heap_object(id) else {
+                      return self.diag_value(&Value::Object(id));
+                  };
+                  let mut entries: Vec<(&String, &Value)> = fields.iter().collect();
+                  entries.sort_by(|a, b| a.0.cmp(b.0));
+                  let total = entries.len();
+                  let parts: Vec<String> = entries
+                      .iter()
+                      .take(40)
+                      .map(|(key, value)| format!("{key}={}", self.diag_value(value)))
+                      .collect();
+                  let more = if total > 40 {
+                      format!(", +{} more", total - 40)
+                  } else {
+                      String::new()
+                  };
+                  format!(
+                      "@{id}:{}{{{}{more}}}",
+                      crate::dhlog::short_class(class_name),
+                      parts.join(", ")
+                  )
+              }
+
+              /// Gated report for one cooperative thread slice: yield point, call trace, hot methods, object state.
+              fn diag_slice(&self, thread: ObjectId, ended: &str) {
+                  let waiting = crate::dhlog::last_yield();
+                  let class = self.diag_class_of(thread);
+                  let signature = format!("{ended}|{waiting}|{class}");
+                  let Some(repeats) = crate::dhlog::slice_gate(&signature) else {
+                      return;
+                  };
+                  let mut lines = vec![format!("  thread: {}", self.diag_object(thread))];
+                  if let Some(target) = self.object_field_object(thread, "target") {
+                      lines.push(format!("  target: {}", self.diag_object(target)));
+                  }
+                  if let Some(HeapObject::Instance { fields, .. }) = self.heap_object(thread) {
+                      let mut refs: Vec<(&String, ObjectId)> = fields
+                          .iter()
+                          .filter_map(|(key, value)| match value {
+                              Value::Object(id)
+                                  if matches!(self.heap_object(*id), Some(HeapObject::Instance { .. })) =>
+                              {
+                                  Some((key, *id))
+                              }
+                              _ => None,
+                          })
+                          .collect();
+                      refs.sort_by(|a, b| a.0.cmp(b.0));
+                      for (key, id) in refs.into_iter().take(4) {
+                          lines.push(format!("  via field {key}: {}", self.diag_object(id)));
+                      }
+                  }
+                  crate::dhlog::log(&format!(
+                      "thread slice #{}: {class} {ended}; steps this slice {}; identical slices skipped since last report: {repeats}\n  waiting at: {}\n  call trace (oldest > newest): {}\n  hot methods since last report: {}\n{}",
+                      crate::dhlog::slice_count(),
+                      self.frame_steps,
+                      if waiting.is_empty() {
+                          "(no yield: slice ended by the instruction budget or run() returned)".to_owned()
+                      } else {
+                          waiting
+                      },
+                      crate::dhlog::call_trace(60),
+                      crate::dhlog::hot_take(10),
+                      lines.join("\n")
+                  ));
+              }
+
+              pub fn diag_summary(&self) -> String {
+          '''
+
+          edit('src/vm.rs', [
+              ('yield point',
+               "            // cooperative yield: end this thread's slice\n",
+               "            // cooperative yield: end this thread's slice\n"
+               '            crate::dhlog::note_yield(&format!("{class_name}->{method_name}"), self.call_depth);\n'),
+              ('slice start',
+               '            self.slice_sleeps = 0;\n            self.current_thread = Some(thread);\n',
+               '            self.slice_sleeps = 0;\n            crate::dhlog::clear_yield();\n            self.current_thread = Some(thread);\n'),
+              ('slice end',
+               '            self.current_thread = None;\n            match outcome {\n',
+               '            self.current_thread = None;\n'
+               '            let ended = match &outcome {\n'
+               '                Some(Ok(_)) if self.frame_steps > self.config.max_steps.max(FRAME_STEP_LIMIT) => {\n'
+               '                    "yielded (or hit the step budget)"\n'
+               '                }\n'
+               '                Some(Ok(_)) => "run() returned (thread finished)",\n'
+               '                Some(Err(_)) => "run() failed",\n'
+               '                None => "has no run() method",\n'
+               '            };\n'
+               '            self.diag_slice(thread, ended);\n'
+               '            match outcome {\n'),
+              ('methods', '    pub fn diag_summary(&self) -> String {\n', VM_METHODS),
+          ])
+
+          # ------------------------------------------------------------------ runtime.rs: banner gets the yield point
+          edit('src/runtime.rs', [
+              ('fmt', r'\nlast calls: {}",', r'\nlast calls: {}\nthread waits at: {}",'),
+              ('arg', '            crate::dhlog::recent_calls(6)\n',
+               '            crate::dhlog::recent_calls(6),\n            crate::dhlog::last_yield() // DH_THREAD_DIAG\n'),
+          ])
+
+          # ------------------------------------------------------------------ iOS banner: room for the longer text
+          edit('ios/DHGameViewController.m', [
+              ('cap', 'msg.length > 700) msg = [[msg substringToIndex:700]', 'msg.length > 1300) msg = [[msg substringToIndex:1300]'),
+              ('font', '_problemBanner.font = [UIFont systemFontOfSize:12];', '_problemBanner.font = [UIFont systemFontOfSize:11]; // DH_THREAD_DIAG'),
+          ])
+          print('thread diagnostics applied')
+          __DH_PY41__
+          python3 /tmp/thread_diag_fix.py
 
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
