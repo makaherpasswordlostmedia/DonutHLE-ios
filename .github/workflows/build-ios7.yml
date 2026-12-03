@@ -9327,6 +9327,188 @@ jobs:
       __DH_PY_UPDATE_TICK__
       python3 /tmp/rsl_update_tick_fix.py
 
+   - name: Draw into Bitmaps (Canvas(Bitmap) calls are recorded and replayed when the Bitmap is drawn)
+     run: |
+      set -e
+      cat > /tmp/offscreen_fix.py <<'__DH_PYOFF__'
+      # Games that draw into a Bitmap (new Canvas(bitmap) + drawBitmap/drawRect/drawText...) showed nothing: every call on such a
+      # canvas was ignored ("IGNORED by core: Canvas(Bitmap).drawBitmap"), so e.g. Armored Strike's level screen was blank.
+      # Instead of a CPU rasteriser, the calls are RECORDED per Bitmap (paints/rects snapshotted) and REPLAYED through the normal
+      # screen canvas when that Bitmap is drawn with Canvas.drawBitmap: translated/scaled to the destination rect and clipped to it.
+      import sys
+      p = 'src/vm.rs'
+      s = open(p).read()
+      if 'dh_offscreen' in s:
+          print('offscreen fix already patched'); sys.exit(0)
+
+      def rep(old, new, what):
+          global s
+          if s.count(old) != 1:
+              sys.exit('anchor missing or ambiguous (%d): %s' % (s.count(old), what))
+          s = s.replace(old, new, 1)
+
+      rep('    dh_paths: HashMap<ObjectId, DhPath>,\n',
+          '    dh_paths: HashMap<ObjectId, DhPath>,\n'
+          '    dh_off: HashMap<ObjectId, Vec<(String, Vec<Value>)>>,\n'
+          '    dh_replay_canvas: Option<ObjectId>,\n'
+          '    dh_replay_depth: u32,\n', 'struct field')
+      rep('            dh_paths: HashMap::new(),\n',
+          '            dh_paths: HashMap::new(),\n'
+          '            dh_off: HashMap::new(),\n'
+          '            dh_replay_canvas: None,\n'
+          '            dh_replay_depth: 0,\n', 'init')
+
+      rep('''                    "save" => return Ok(Value::Int(1)),
+                          _ => {
+                              dh_note_ignored("Canvas(Bitmap)", method_name);
+                              return Ok(Value::Void);
+                          }''',
+          '''                    _ => {
+                              // dh_offscreen: record; replayed when this Bitmap is drawn onto another canvas
+                              self.dh_record_offscreen(target, method_name, args);
+                              return Ok(Value::Int(1));
+                          }''', 'canvas(bitmap) arm')
+
+      rep('''                "recycle" | "eraseColor" => Ok(Value::Void),''',
+          '''                "eraseColor" => {
+                          if let Ok(bitmap) = object_arg(args, 0) {
+                              self.dh_off.remove(&bitmap);
+                          }
+                          Ok(Value::Void)
+                      }
+                      "recycle" => Ok(Value::Void),''', 'eraseColor')
+
+      rep('''                }
+                      "drawRect" => {
+                          let (paint_index, [left, top, right, bottom]) = match args.get(1) {''',
+          '''                    if self.dh_off.contains_key(&bitmap) {
+                              // dh_offscreen: draw what was recorded into this Bitmap
+                              let bw = self.object_field_int(bitmap, "width").unwrap_or(1).max(1) as f32;
+                              let bh = self.object_field_int(bitmap, "height").unwrap_or(1).max(1) as f32;
+                              let (dw, dh) = dst_size.unwrap_or((bw, bh));
+                              self.dh_replay_offscreen(bitmap, x, y, dw, dh, src_rect);
+                          }
+                      }
+                      "drawRect" => {
+                          let (paint_index, [left, top, right, bottom]) = match args.get(1) {''', 'drawBitmap end')
+
+      helpers = r'''
+          // dh_offscreen: record one Canvas call made on a Bitmap-backed canvas.
+          fn dh_record_offscreen(&mut self, target: ObjectId, method: &str, args: &[Value]) {
+              if matches!(method, "getWidth" | "getHeight" | "getClipBounds" | "getMatrix" | "setMatrix" | "setDensity") {
+                  return;
+              }
+              let full_cover = match method {
+                  "drawColor" => matches!(args.get(1), Some(Value::Int(color)) if ((*color as u32) >> 24) == 255),
+                  "drawARGB" => matches!(args.get(1), Some(Value::Int(alpha)) if *alpha == 255),
+                  _ => false,
+              };
+              let mut recorded: Vec<Value> = Vec::with_capacity(args.len().saturating_sub(1));
+              for value in args.iter().skip(1) {
+                  match value {
+                      Value::Object(id) if self.dh_is_snapshot_class(*id) => {
+                          let copy = self.dh_clone_instance(*id);
+                          recorded.push(Value::Object(copy));
+                      }
+                      other => recorded.push(other.clone()),
+                  }
+              }
+              let list = self.dh_off.entry(target).or_default();
+              if full_cover {
+                  list.clear();
+              }
+              if list.len() >= 3000 {
+                  let _ = list.drain(0..1500);
+              }
+              list.push((method.to_owned(), recorded));
+          }
+
+          fn dh_is_snapshot_class(&self, id: ObjectId) -> bool {
+              matches!(
+                  self.heap_object(id),
+                  Some(HeapObject::Instance { class_name, .. })
+                      if matches!(
+                          class_name.as_str(),
+                          "Landroid/graphics/Paint;" | "Landroid/text/TextPaint;" | "Landroid/graphics/Rect;" | "Landroid/graphics/RectF;"
+                      )
+              )
+          }
+
+          fn dh_clone_instance(&mut self, id: ObjectId) -> ObjectId {
+              let (class_name, fields) = match self.heap_object(id) {
+                  Some(HeapObject::Instance { class_name, fields }) => (class_name.clone(), fields.clone()),
+                  _ => return id,
+              };
+              self.alloc(HeapObject::Instance { class_name, fields })
+          }
+
+          // dh_offscreen: replay the recorded calls of `bitmap` onto the current canvas, mapping the bitmap (or its `src` sub-rect)
+          // onto the destination rectangle (x, y, dst_w, dst_h) and clipping to it.
+          fn dh_replay_offscreen(&mut self, bitmap: ObjectId, x: f32, y: f32, dst_w: f32, dst_h: f32, src: Option<[f32; 4]>) {
+              if self.dh_replay_depth >= 4 {
+                  return;
+              }
+              let list = match self.dh_off.get(&bitmap) {
+                  Some(list) if !list.is_empty() => list.clone(),
+                  _ => return,
+              };
+              let bw = self.object_field_int(bitmap, "width").unwrap_or(1).max(1) as f32;
+              let bh = self.object_field_int(bitmap, "height").unwrap_or(1).max(1) as f32;
+              let (sl, st, sw, sh) = match src {
+                  Some([l, t, r, b]) if r > l && b > t => (l, t, r - l, b - t),
+                  _ => (0.0, 0.0, bw, bh),
+              };
+              let kx = dst_w / sw;
+              let ky = dst_h / sh;
+              let outer = self.canvas_state;
+              let canvas = match self.dh_replay_canvas {
+                  Some(canvas) => canvas,
+                  None => {
+                      let canvas = self.alloc_instance("Landroid/graphics/Canvas;");
+                      self.dh_replay_canvas = Some(canvas);
+                      canvas
+                  }
+              };
+              self.set_object_field(canvas, "dh_target", Value::Null);
+              let saved_stack = std::mem::take(&mut self.canvas_stack);
+              let mut nx0 = (outer.x + x * outer.scale_x).floor().max(0.0) as i32;
+              let mut ny0 = (outer.y + y * outer.scale_y).floor().max(0.0) as i32;
+              let mut nx1 = (outer.x + (x + dst_w) * outer.scale_x).ceil().max(0.0) as i32;
+              let mut ny1 = (outer.y + (y + dst_h) * outer.scale_y).ceil().max(0.0) as i32;
+              if let Some([ox, oy, ow, oh]) = outer.clip {
+                  nx0 = nx0.max(ox);
+                  ny0 = ny0.max(oy);
+                  nx1 = nx1.min(ox + ow);
+                  ny1 = ny1.min(oy + oh);
+              }
+              self.canvas_state = CanvasState {
+                  x: outer.x + (x - sl * kx) * outer.scale_x,
+                  y: outer.y + (y - st * ky) * outer.scale_y,
+                  scale_x: outer.scale_x * kx,
+                  scale_y: outer.scale_y * ky,
+                  clip: Some([nx0, ny0, (nx1 - nx0).max(0), (ny1 - ny0).max(0)]),
+              };
+              self.dh_apply_clip();
+              self.dh_replay_depth += 1;
+              for (method, rest) in list {
+                  let mut call: Vec<Value> = Vec::with_capacity(rest.len() + 1);
+                  call.push(Value::Object(canvas));
+                  call.extend(rest);
+                  let _ = self.dispatch_framework("Landroid/graphics/Canvas;", &method, &call);
+              }
+              self.dh_replay_depth -= 1;
+              self.canvas_stack = saved_stack;
+              self.canvas_state = outer;
+              self.dh_apply_clip();
+          }
+
+          fn dh_apply_clip(&mut self) {'''
+      rep('\n    fn dh_apply_clip(&mut self) {', helpers, 'helpers')
+      open(p, 'w').write(s)
+      print('offscreen fix patched')
+      __DH_PYOFF__
+      python3 /tmp/offscreen_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
