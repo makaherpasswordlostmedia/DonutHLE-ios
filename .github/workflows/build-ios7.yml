@@ -8200,6 +8200,187 @@ jobs:
           __DH_PY_SLICE__
           python3 /tmp/slice_fix.py
 
+      - name: Menu fix (Canvas.getWidth/Height, stroke vs fill rects, Paint style/align, drawLine/RoundRect, bitmap alpha)
+        run: |
+          set -e
+          cat > /tmp/menu_fix.py <<'__DH_PY_MENU__'
+          # Menu rendering fixes on top of the already patched src/vm.rs:
+          #  - Canvas.getWidth/getHeight (were ignored -> layout maths got 0)
+          #  - Paint.Style / Paint.Align statics (were null) + setStyle/setStrokeWidth/setTextAlign stored on the Paint
+          #  - STROKE rects are outlines instead of opaque fills (menu frames covered the buttons)
+          #  - drawRoundRect, drawLine, centered/right aligned drawText
+          #  - drawBitmap honours Paint alpha (fade in/out overlays)
+          import sys
+          p = 'src/vm.rs'
+          s = open(p).read()
+          if 'menu_fix_applied' in s:
+              print('menu fix already applied'); sys.exit(0)
+
+          def once(old, new, what):
+              global s
+              if s.count(old) != 1:
+                  sys.exit('anchor problem (%s): expected 1, found %d' % (what, s.count(old)))
+              s = s.replace(old, new, 1)
+
+          once('"RELEASE" => Value::String("1.6".to_owned()),',
+               '''"FILL" | "STROKE" | "FILL_AND_STROKE" | "LEFT" | "CENTER" | "RIGHT"
+                                          if field.class_name.starts_with("Landroid/graphics/Paint$") =>
+                                      {
+                                          Value::String(field.name.clone())
+                                      }
+                                      "RELEASE" => Value::String("1.6".to_owned()),''', 'statics')
+
+          once('                    let color = object_arg(args, paint_index)\n',
+               '''                    if self.paint_style_is_stroke(args.get(paint_index)) {
+                                  self.stroke_rect([left, top, right, bottom], args.get(paint_index));
+                                  return Ok(Value::Void);
+                              }
+                              let color = object_arg(args, paint_index)\n''', 'drawRect stroke')
+
+          once('                "clipRect" => {}\n',
+               '''                "getWidth" => return Ok(Value::Int(self.framework.surface_size.0.max(1))),
+                          "getHeight" => return Ok(Value::Int(self.framework.surface_size.1.max(1))),
+                          "drawRoundRect" => {
+                              let (paint_index, rect) = match args.get(1) {
+                                  Some(Value::Object(rect)) => (4usize, self.rect_values(*rect)),
+                                  _ => (
+                                      7usize,
+                                      [
+                                          float_arg(args, 1)?,
+                                          float_arg(args, 2)?,
+                                          float_arg(args, 3)?,
+                                          float_arg(args, 4)?,
+                                      ],
+                                  ),
+                              };
+                              self.fill_or_stroke_rect(rect, args.get(paint_index));
+                          }
+                          "drawLine" => {
+                              let (x0, y0, x1, y1) = (
+                                  float_arg(args, 1)?,
+                                  float_arg(args, 2)?,
+                                  float_arg(args, 3)?,
+                                  float_arg(args, 4)?,
+                              );
+                              let width = match args.get(5) {
+                                  Some(Value::Object(paint)) => self
+                                      .object_field_float(*paint, "stroke_width")
+                                      .unwrap_or(1.0),
+                                  _ => 1.0,
+                              }
+                              .max(1.0);
+                              let pad_x = if (x1 - x0).abs() < 0.5 { width * 0.5 } else { 0.0 };
+                              let pad_y = if (y1 - y0).abs() < 0.5 { width * 0.5 } else { 0.0 };
+                              self.fill_rect_solid(
+                                  [x0.min(x1) - pad_x, y0.min(y1) - pad_y, x0.max(x1) + pad_x, y0.max(y1) + pad_y],
+                                  args.get(5),
+                              );
+                          }
+                          "clipRect" => {}\n''', 'canvas arms')
+
+          once('                    self.draw_text_glyphs(&text, x, y, size, color);\n',
+               '''                    let align = self.object_field_string(paint, "align");
+                              let text_width = text.chars().count() as f32 * size * TEXT_ADVANCE;
+                              let x = match align.as_deref() {
+                                  Some("CENTER") => x - text_width * 0.5,
+                                  Some("RIGHT") => x - text_width,
+                                  _ => x,
+                              };
+                              self.draw_text_glyphs(&text, x, y, size, color);\n''', 'text align')
+
+          once('                "setAntiAlias" | "setFakeBoldText" | "setTypeface" | "setStyle" => {\n',
+               '''                "setStyle" | "setTextAlign" => {
+                              let key = if method_name == "setStyle" { "style" } else { "align" };
+                              if let Some(Value::String(value)) = args.get(1) {
+                                  self.set_object_field(receiver, key, Value::String(value.clone()));
+                              }
+                              return Ok(Value::Void);
+                          }
+                          "setStrokeWidth" => {
+                              self.set_object_field(receiver, "stroke_width", Value::Float(float_arg(args, 1)?));
+                              return Ok(Value::Void);
+                          }
+                          "setAntiAlias" | "setFakeBoldText" | "setTypeface" => {\n''', 'paint arms')
+
+          once('                            let bu0 = self.object_field_float(bitmap, "uv_u0")',
+               '''                            let bitmap_alpha: u8 = match args.last() {
+                                          Some(Value::Object(paint)) if args.len() >= 4 => self
+                                              .object_field_int(*paint, "color")
+                                              .map(|color| ((color as u32) >> 24) as u8)
+                                              .unwrap_or(255),
+                                          _ => 255,
+                                      };
+                                      let bu0 = self.object_field_float(bitmap, "uv_u0")''', 'bitmap alpha')
+          once('''                                u1,
+                                          v1,
+                                          Rgba8 {
+                                              r: 255,
+                                              g: 255,
+                                              b: 255,
+                                              a: 255,
+                                          },
+          ''', '''                                u1,
+                                          v1,
+                                          Rgba8 {
+                                              r: 255,
+                                              g: 255,
+                                              b: 255,
+                                              a: bitmap_alpha,
+                                          },
+          ''', 'bitmap alpha use')
+
+          once('    fn draw_text_glyphs(', '''    // menu_fix_applied
+              fn paint_style_is_stroke(&self, paint: Option<&Value>) -> bool {
+                  match paint {
+                      Some(Value::Object(id)) => self
+                          .object_field_string(*id, "style")
+                          .is_some_and(|style| style == "STROKE"),
+                      _ => false,
+                  }
+              }
+
+              fn fill_rect_solid(&mut self, rect: [f32; 4], paint: Option<&Value>) {
+                  let color = match paint {
+                      Some(Value::Object(id)) => self.object_field_int(*id, "color").unwrap_or(-1),
+                      _ => -1,
+                  } as u32;
+                  let state = self.canvas_state;
+                  self.framework.gles.draw_quad_pixels(
+                      state.x + rect[0] * state.scale_x,
+                      state.y + rect[1] * state.scale_y,
+                      (rect[2] - rect[0]) * state.scale_x,
+                      (rect[3] - rect[1]) * state.scale_y,
+                      unpack_argb_color(color),
+                  );
+              }
+
+              fn stroke_rect(&mut self, rect: [f32; 4], paint: Option<&Value>) {
+                  let width = match paint {
+                      Some(Value::Object(id)) => self.object_field_float(*id, "stroke_width").unwrap_or(1.0),
+                      _ => 1.0,
+                  }
+                  .max(1.0);
+                  let [l, t, r, b] = rect;
+                  self.fill_rect_solid([l, t, r, t + width], paint);
+                  self.fill_rect_solid([l, b - width, r, b], paint);
+                  self.fill_rect_solid([l, t + width, l + width, b - width], paint);
+                  self.fill_rect_solid([r - width, t + width, r, b - width], paint);
+              }
+
+              fn fill_or_stroke_rect(&mut self, rect: [f32; 4], paint: Option<&Value>) {
+                  if self.paint_style_is_stroke(paint) {
+                      self.stroke_rect(rect, paint);
+                  } else {
+                      self.fill_rect_solid(rect, paint);
+                  }
+              }
+
+              fn draw_text_glyphs(''', 'helpers')
+          open(p, 'w').write(s)
+          print('menu fix patched')
+          __DH_PY_MENU__
+          python3 /tmp/menu_fix.py
+
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
           rustup toolchain install stable --profile minimal
