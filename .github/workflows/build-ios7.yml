@@ -8376,6 +8376,16 @@ jobs:
               }
 
               fn draw_text_glyphs(''', 'helpers')
+
+          # A float constant loaded with const/high16 or const is an Int holding the raw IEEE bits (3.0f = 1077936128).
+          # float_arg turned that into 1.0777e9, which is what Paint{stroke_width=1077936100f} in donuthle.log shows, and it
+          # also broke any drawRect/drawText/drawBitmap coordinate that came from a float literal. Real ints are far below 2^23.
+          once('        Some(Value::Int(value)) => Ok(*value as f32),\n        Some(Value::Long(value)) => Ok(*value as f32),\n        Some(Value::Void) | Some(Value::Null) => Ok(0.0),',
+               '''        Some(Value::Int(value)) if value.unsigned_abs() >= 0x0080_0000 => Ok(f32::from_bits(*value as u32)),
+                  Some(Value::Int(value)) => Ok(*value as f32),
+                  Some(Value::Long(value)) => Ok(*value as f32),
+                  Some(Value::Void) | Some(Value::Null) => Ok(0.0),''', 'float_arg raw bits')
+
           open(p, 'w').write(s)
           print('menu fix patched')
           __DH_PY_MENU__
