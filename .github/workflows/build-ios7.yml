@@ -8400,6 +8400,383 @@ jobs:
           __DH_PY_MENU__
           python3 /tmp/menu_fix.py
 
+      - name: Canvas gaps (clipRect via scissor, Path/drawPath/drawOval/drawCircle, Canvas(Bitmap) no longer paints the screen, "IGNORED by core" log)
+        run: |
+          set -e
+          cat > /tmp/dh_geom.rs <<'__DH_RS_GEOM__'
+
+          // ---- dh_canvas2: Path / oval geometry (scanline fill + stroke as axis aligned strips) ----
+          #[derive(Default, Clone)]
+          struct DhPath {
+              polys: Vec<Vec<(f32, f32)>>,
+              cur: (f32, f32),
+          }
+
+          impl DhPath {
+              fn move_to(&mut self, x: f32, y: f32) {
+                  self.polys.push(vec![(x, y)]);
+                  self.cur = (x, y);
+              }
+              fn line_to(&mut self, x: f32, y: f32) {
+                  if self.polys.is_empty() {
+                      self.polys.push(vec![self.cur]);
+                  }
+                  if let Some(poly) = self.polys.last_mut() {
+                      poly.push((x, y));
+                  }
+                  self.cur = (x, y);
+              }
+              fn quad_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32) {
+                  let (x0, y0) = self.cur;
+                  for i in 1..=8 {
+                      let t = i as f32 / 8.0;
+                      let u = 1.0 - t;
+                      self.line_to(
+                          u * u * x0 + 2.0 * u * t * x1 + t * t * x2,
+                          u * u * y0 + 2.0 * u * t * y1 + t * t * y2,
+                      );
+                  }
+              }
+              fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32) {
+                  let (x0, y0) = self.cur;
+                  for i in 1..=10 {
+                      let t = i as f32 / 10.0;
+                      let u = 1.0 - t;
+                      self.line_to(
+                          u * u * u * x0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x3,
+                          u * u * u * y0 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y3,
+                      );
+                  }
+              }
+              fn close(&mut self) {
+                  if let Some(poly) = self.polys.last() {
+                      if let Some(first) = poly.first().copied() {
+                          self.cur = first;
+                      }
+                  }
+              }
+              fn add_poly(&mut self, poly: Vec<(f32, f32)>) {
+                  if let Some(last) = poly.last().copied() {
+                      self.cur = last;
+                  }
+                  self.polys.push(poly);
+              }
+          }
+
+          fn dh_rect_poly(l: f32, t: f32, r: f32, b: f32) -> Vec<(f32, f32)> {
+              vec![(l, t), (r, t), (r, b), (l, b)]
+          }
+
+          fn dh_ellipse_poly(l: f32, t: f32, r: f32, b: f32) -> Vec<(f32, f32)> {
+              let (cx, cy) = ((l + r) * 0.5, (t + b) * 0.5);
+              let (rx, ry) = ((r - l).abs() * 0.5, (b - t).abs() * 0.5);
+              let n = ((rx.max(ry)).sqrt() * 6.0).clamp(16.0, 64.0) as usize;
+              (0..n)
+                  .map(|i| {
+                      let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                      (cx + rx * a.cos(), cy + ry * a.sin())
+                  })
+                  .collect()
+          }
+
+          /// Even-odd scanline fill; returns row strips [x0, y0, x1, y1].
+          fn dh_fill_strips(polys: &[Vec<(f32, f32)>]) -> Vec<[f32; 4]> {
+              let mut out = Vec::new();
+              let (mut ymin, mut ymax) = (f32::MAX, f32::MIN);
+              for poly in polys {
+                  for &(_, y) in poly {
+                      ymin = ymin.min(y);
+                      ymax = ymax.max(y);
+                  }
+              }
+              if !(ymax > ymin) || !ymin.is_finite() || !ymax.is_finite() {
+                  return out;
+              }
+              let step = ((ymax - ymin) / 400.0).max(1.0);
+              let mut y = ymin;
+              let mut xs: Vec<f32> = Vec::new();
+              while y < ymax {
+                  let yc = y + step * 0.5;
+                  xs.clear();
+                  for poly in polys {
+                      let n = poly.len();
+                      if n < 2 {
+                          continue;
+                      }
+                      for i in 0..n {
+                          let (ax, ay) = poly[i];
+                          let (bx, by) = poly[(i + 1) % n];
+                          if (ay <= yc && by > yc) || (by <= yc && ay > yc) {
+                              xs.push(ax + (yc - ay) / (by - ay) * (bx - ax));
+                          }
+                      }
+                  }
+                  xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                  for pair in xs.chunks(2) {
+                      if pair.len() == 2 && pair[1] > pair[0] {
+                          out.push([pair[0], y, pair[1], (y + step).min(ymax)]);
+                      }
+                  }
+                  y += step;
+              }
+              out
+          }
+
+          /// Outline as small rects; polygons are closed unless `open`.
+          fn dh_stroke_rects(polys: &[Vec<(f32, f32)>], width: f32, open: bool) -> Vec<[f32; 4]> {
+              let w = width.max(1.0);
+              let mut out = Vec::new();
+              for poly in polys {
+                  let n = poly.len();
+                  if n < 2 {
+                      continue;
+                  }
+                  let segs = if open { n - 1 } else { n };
+                  for i in 0..segs {
+                      let (ax, ay) = poly[i];
+                      let (bx, by) = poly[(i + 1) % n];
+                      let (dx, dy) = (bx - ax, by - ay);
+                      if dy.abs() < 0.5 {
+                          out.push([ax.min(bx), ay - w * 0.5, ax.max(bx), ay + w * 0.5]);
+                      } else if dx.abs() < 0.5 {
+                          out.push([ax - w * 0.5, ay.min(by), ax + w * 0.5, ay.max(by)]);
+                      } else {
+                          let len = (dx * dx + dy * dy).sqrt();
+                          let step = (w * 0.7).max(1.0);
+                          let count = ((len / step) as usize).min(600);
+                          for k in 0..=count {
+                              let t = if count == 0 { 0.0 } else { k as f32 / count as f32 };
+                              let (px, py) = (ax + dx * t, ay + dy * t);
+                              out.push([px - w * 0.5, py - w * 0.5, px + w * 0.5, py + w * 0.5]);
+                          }
+                      }
+                  }
+              }
+              out
+          }
+
+          fn dh_note_ignored(kind: &str, method: &str) {
+              use std::sync::Mutex;
+              static SEEN: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+              if let Ok(mut seen) = SEEN.lock() {
+                  let key = format!("{kind}.{method}");
+                  let count = match seen.iter_mut().find(|(name, _)| *name == key) {
+                      Some(entry) => {
+                          entry.1 += 1;
+                          entry.1
+                      }
+                      None => {
+                          seen.push((key.clone(), 1));
+                          1
+                      }
+                  };
+                  if count == 1 || count == 1000 || count == 100000 {
+                      crate::dhlog::log(&format!("IGNORED by core: {key} (call #{count}); the game used it and nothing was drawn"));
+                  }
+              }
+          }
+          __DH_RS_GEOM__
+          cat > /tmp/canvas2_fix.py <<'__DH_PY_CANVAS2__'
+          import sys
+          p = 'src/vm.rs'
+          s = open(p).read()
+          if 'dh_canvas2' in s:
+              print('canvas2 already applied'); sys.exit(0)
+          GEOM = open('/tmp/dh_geom.rs').read()
+
+          def once(old, new, what):
+              global s
+              if s.count(old) != 1:
+                  sys.exit('anchor problem (%s): expected 1, found %d' % (what, s.count(old)))
+              s = s.replace(old, new, 1)
+
+          # 1. clip in CanvasState
+          once('    scale_x: f32,\n    scale_y: f32,\n}\n\nimpl Default for CanvasState',
+               '    scale_x: f32,\n    scale_y: f32,\n    clip: Option<[i32; 4]>, // dh_canvas2: screen px x, y, w, h (y from top)\n}\n\nimpl Default for CanvasState', 'state struct')
+          once('            scale_x: 1.0,\n            scale_y: 1.0,\n        }', '            scale_x: 1.0,\n            scale_y: 1.0,\n            clip: None,\n        }', 'state default')
+
+          # 2. Path storage
+          once('    canvas_stack: Vec<CanvasState>,\n', '    canvas_stack: Vec<CanvasState>,\n    dh_paths: HashMap<ObjectId, DhPath>,\n', 'field')
+          once('            canvas_stack: Vec::new(),\n', '            canvas_stack: Vec::new(),\n            dh_paths: HashMap::new(),\n', 'init')
+
+          # 3. lockCanvas / reset: scissor off
+          once('                    self.canvas_stack.clear();\n                    self.canvas_state = CanvasState::default();\n                    // DH_CANVAS_REUSE',
+               '                    self.canvas_stack.clear();\n                    self.canvas_state = CanvasState::default();\n                    self.dh_apply_clip();\n                    // DH_CANVAS_REUSE', 'lockCanvas')
+
+          # 4. restore re-applies the clip
+          once('                    if let Some(state) = self.canvas_stack.pop() {\n                        self.canvas_state = state;\n                    }\n',
+               '                    if let Some(state) = self.canvas_stack.pop() {\n                        self.canvas_state = state;\n                        self.dh_apply_clip();\n                    }\n', 'restore')
+
+          # 5. Canvas head: Canvas(Bitmap) is offscreen -> never draw it to the screen
+          once('            let _receiver = object_arg(args, 0)?;\n            match method_name {\n                "drawBitmap" => {',
+          '''            let receiver = object_arg(args, 0)?;
+                      if method_name == "<init>" || method_name == "setBitmap" {
+                          match args.get(1) {
+                              Some(Value::Object(target)) => {
+                                  self.set_object_field(receiver, "dh_target", Value::Object(*target))
+                              }
+                              _ => self.set_object_field(receiver, "dh_target", Value::Null),
+                          }
+                          return Ok(Value::Void);
+                      }
+                      if let Some(target) = self.object_field_object(receiver, "dh_target") {
+                          // dh_canvas2: this canvas draws into a Bitmap, not the screen
+                          match method_name {
+                              "getWidth" => return Ok(Value::Int(self.object_field_int(target, "width").unwrap_or(1))),
+                              "getHeight" => return Ok(Value::Int(self.object_field_int(target, "height").unwrap_or(1))),
+                              "save" => return Ok(Value::Int(1)),
+                              _ => {
+                                  dh_note_ignored("Canvas(Bitmap)", method_name);
+                                  return Ok(Value::Void);
+                              }
+                          }
+                      }
+                      match method_name {
+                          "drawBitmap" => {''', 'canvas head')
+
+          # 6. new arms (replaces the empty clipRect arm and the catch-all)
+          once('                "clipRect" => {}\n                "drawText" => {',
+          '''                "clipRect" => {
+                              // clipRect(l,t,r,b[,Op]) / clipRect(Rect[,Op]) -> GL scissor
+                              let rect = match args.get(1) {
+                                  Some(Value::Object(rect)) => self.rect_values(*rect),
+                                  _ => [float_arg(args, 1)?, float_arg(args, 2)?, float_arg(args, 3)?, float_arg(args, 4)?],
+                              };
+                              let st = self.canvas_state;
+                              let x0 = (st.x + rect[0] * st.scale_x).floor().max(0.0) as i32;
+                              let y0 = (st.y + rect[1] * st.scale_y).floor().max(0.0) as i32;
+                              let x1 = (st.x + rect[2] * st.scale_x).ceil().max(0.0) as i32;
+                              let y1 = (st.y + rect[3] * st.scale_y).ceil().max(0.0) as i32;
+                              let (mut nx0, mut ny0, mut nx1, mut ny1) = (x0, y0, x1, y1);
+                              if let Some([cx, cy, cw, ch]) = st.clip {
+                                  nx0 = nx0.max(cx);
+                                  ny0 = ny0.max(cy);
+                                  nx1 = nx1.min(cx + cw);
+                                  ny1 = ny1.min(cy + ch);
+                              }
+                              self.canvas_state.clip = Some([nx0, ny0, (nx1 - nx0).max(0), (ny1 - ny0).max(0)]);
+                              self.dh_apply_clip();
+                              return Ok(Value::Int(1));
+                          }
+                          "drawOval" | "drawCircle" => {
+                              let (poly, paint_index) = if method_name == "drawCircle" {
+                                  let (cx, cy, r) = (float_arg(args, 1)?, float_arg(args, 2)?, float_arg(args, 3)?);
+                                  (dh_ellipse_poly(cx - r, cy - r, cx + r, cy + r), 4usize)
+                              } else {
+                                  match args.get(1) {
+                                      Some(Value::Object(rect)) => {
+                                          let r = self.rect_values(*rect);
+                                          (dh_ellipse_poly(r[0], r[1], r[2], r[3]), 2usize)
+                                      }
+                                      _ => (
+                                          dh_ellipse_poly(float_arg(args, 1)?, float_arg(args, 2)?, float_arg(args, 3)?, float_arg(args, 4)?),
+                                          5usize,
+                                      ),
+                                  }
+                              };
+                              self.dh_draw_polys(&[poly], args.get(paint_index), false);
+                          }
+                          "drawPath" => {
+                              if let (Some(Value::Object(path)), paint) = (args.get(1), args.get(2)) {
+                                  let polys = self.dh_paths.get(path).map(|p| p.polys.clone()).unwrap_or_default();
+                                  let open = false;
+                                  self.dh_draw_polys(&polys, paint, open);
+                              }
+                          }
+                          "drawText" => {''', 'canvas arms')
+
+          # 7. Path object
+          once('        if class_name == "Landroid/graphics/Path;" {\n            return Ok(Value::Void);\n        }',
+          '''        if class_name == "Landroid/graphics/Path;" {
+                      // dh_canvas2: record geometry so drawPath can fill/stroke it
+                      let receiver = object_arg(args, 0)?;
+                      let f = |i: usize| float_arg(args, i);
+                      match method_name {
+                          "<init>" => {
+                              if let Some(Value::Object(src)) = args.get(1) {
+                                  if let Some(copy) = self.dh_paths.get(src).cloned() {
+                                      self.dh_paths.insert(receiver, copy);
+                                  }
+                              }
+                          }
+                          "reset" | "rewind" => {
+                              self.dh_paths.remove(&receiver);
+                          }
+                          "moveTo" => self.dh_paths.entry(receiver).or_default().move_to(f(1)?, f(2)?),
+                          "lineTo" => self.dh_paths.entry(receiver).or_default().line_to(f(1)?, f(2)?),
+                          "rMoveTo" | "rLineTo" => {
+                              let path = self.dh_paths.entry(receiver).or_default();
+                              let (x, y) = (path.cur.0 + f(1)?, path.cur.1 + f(2)?);
+                              if method_name == "rMoveTo" { path.move_to(x, y) } else { path.line_to(x, y) }
+                          }
+                          "quadTo" => self.dh_paths.entry(receiver).or_default().quad_to(f(1)?, f(2)?, f(3)?, f(4)?),
+                          "cubicTo" => self.dh_paths.entry(receiver).or_default().cubic_to(f(1)?, f(2)?, f(3)?, f(4)?, f(5)?, f(6)?),
+                          "close" => self.dh_paths.entry(receiver).or_default().close(),
+                          "addRect" | "addOval" | "addRoundRect" | "addCircle" => {
+                              let poly = match (method_name, args.get(1)) {
+                                  ("addCircle", _) => {
+                                      let (cx, cy, r) = (f(1)?, f(2)?, f(3)?);
+                                      dh_ellipse_poly(cx - r, cy - r, cx + r, cy + r)
+                                  }
+                                  (_, Some(Value::Object(rect))) => {
+                                      let r = self.rect_values(*rect);
+                                      if method_name == "addOval" { dh_ellipse_poly(r[0], r[1], r[2], r[3]) } else { dh_rect_poly(r[0], r[1], r[2], r[3]) }
+                                  }
+                                  (_, _) => {
+                                      let r = [f(1)?, f(2)?, f(3)?, f(4)?];
+                                      if method_name == "addOval" { dh_ellipse_poly(r[0], r[1], r[2], r[3]) } else { dh_rect_poly(r[0], r[1], r[2], r[3]) }
+                                  }
+                              };
+                              self.dh_paths.entry(receiver).or_default().add_poly(poly);
+                          }
+                          "isEmpty" => return Ok(Value::Int(self.dh_paths.get(&receiver).map_or(true, |p| p.polys.is_empty()) as i32)),
+                          _ => dh_note_ignored("Path", method_name),
+                      }
+                      return Ok(Value::Void);
+                  }''', 'path')
+
+          # 8. report calls that Canvas/Matrix still ignore
+          once('                _ => {}\n            }\n            return Ok(Value::Void);\n        }\n        if class_name == "Landroid/graphics/Path;"',
+               '                _ => dh_note_ignored("Canvas", method_name),\n            }\n            return Ok(Value::Void);\n        }\n        if class_name == "Landroid/graphics/Path;"', 'canvas catch-all')
+          once('        if class_name == "Landroid/graphics/Matrix;" {\n            return Ok(Value::Void);',
+               '        if class_name == "Landroid/graphics/Matrix;" {\n            dh_note_ignored("Matrix", method_name);\n            return Ok(Value::Void);', 'matrix')
+
+          # 9. helpers in impl Vm (before fill_rect_solid) + free functions at the end
+          once('    fn fill_rect_solid(&mut self, rect: [f32; 4], paint: Option<&Value>) {',
+          '''    fn dh_apply_clip(&mut self) {
+                  match self.canvas_state.clip {
+                      Some([x, y, w, h]) => {
+                          self.framework.gles.enable(0x0C11);
+                          self.framework.gles.scissor(x, y, w.max(0) as u32, h.max(0) as u32);
+                      }
+                      None => self.framework.gles.disable(0x0C11),
+                  }
+              }
+
+              fn dh_draw_polys(&mut self, polys: &[Vec<(f32, f32)>], paint: Option<&Value>, open: bool) {
+                  let stroke = self.paint_style_is_stroke(paint);
+                  let width = match paint {
+                      Some(Value::Object(id)) => self.object_field_float(*id, "stroke_width").unwrap_or(1.0),
+                      _ => 1.0,
+                  };
+                  let strips = if stroke {
+                      dh_stroke_rects(polys, width, open)
+                  } else {
+                      dh_fill_strips(polys)
+                  };
+                  for rect in strips.into_iter().take(4000) {
+                      self.fill_rect_solid(rect, paint);
+                  }
+              }
+
+              fn fill_rect_solid(&mut self, rect: [f32; 4], paint: Option<&Value>) {''', 'helpers')
+          s += GEOM
+          s = s.replace('// ---- dh_canvas2: Path', '// ---- dh_canvas2: Path', 1)
+          open(p, 'w').write(s)
+          print('canvas2 patched')
+          __DH_PY_CANVAS2__
+          python3 /tmp/canvas2_fix.py
+
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
           rustup toolchain install stable --profile minimal
