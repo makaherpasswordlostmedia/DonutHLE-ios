@@ -7236,6 +7236,136 @@ jobs:
           __DH_PY25__
           python3 /tmp/texcache_fix.py
 
+      - name: Fix draw-thread crashes (drawRect(Rect,Paint), drawBitmap Rect overload, Bitmap.createScaledBitmap/createBitmap)
+        run: |
+          set -e
+          cat > /tmp/gfx_fix.py <<'__DH_PY_GFX__'
+          # Draw-thread crashes seen in donuthle_5.log (run() died and restarted every slice, so the game never reached the menu):
+          #  1. Canvas.drawRect(Rect, Paint): the handler only knew drawRect(l,t,r,b,Paint) and read the paint from arg 5 ->
+          #     "framework argument 5 is not an object". Now handles the Rect/RectF overload and tolerates a missing paint.
+          #  2. Bitmap.createScaledBitmap fell into the `_ => Void` arm, so the game stored Void as a bitmap and
+          #     drawBitmap died with "framework argument 1 is not an object (Void)". createBitmap(w,h,cfg) and
+          #     createBitmap(src,x,y,w,h[,m,f]) also ignored their size arguments / read an int as a bitmap.
+          #  3. Canvas.drawBitmap(Bitmap, Rect src, Rect dst, Paint) read a Rect as a float; now draws scaled into dst.
+          #     (The source sub-rect is not applied yet: the whole image is scaled into dst.)
+          import sys
+
+          def edit(path, edits):
+              s = open(path).read()
+              for a, b in edits:
+                  if s.count(a) != 1:
+                      sys.exit('anchor missing or ambiguous (%d) in %s: %r' % (s.count(a), path, a[:90]))
+                  s = s.replace(a, b, 1)
+              open(path, 'w').write(s)
+
+          if 'createScaledBitmap' in open('src/vm.rs').read():
+              print('graphics gaps already patched'); sys.exit(0)
+
+          edit('src/vm.rs', [
+           # --- drawRect ---
+           ('''                "drawRect" => {
+                              let color = self
+                                  .object_field_int(object_arg(args, 5)?, "color")
+                                  .unwrap_or(-1) as u32;
+                              let state = self.canvas_state;
+                              let left = float_arg(args, 1)?;
+                              let top = float_arg(args, 2)?;
+                              let right = float_arg(args, 3)?;
+                              let bottom = float_arg(args, 4)?;
+          ''',
+            '''                "drawRect" => {
+                              let (paint_index, [left, top, right, bottom]) = match args.get(1) {
+                                  Some(Value::Object(rect)) => (2usize, self.rect_values(*rect)),
+                                  _ => (
+                                      5usize,
+                                      [
+                                          float_arg(args, 1)?,
+                                          float_arg(args, 2)?,
+                                          float_arg(args, 3)?,
+                                          float_arg(args, 4)?,
+                                      ],
+                                  ),
+                              };
+                              let color = object_arg(args, paint_index)
+                                  .ok()
+                                  .and_then(|paint| self.object_field_int(paint, "color"))
+                                  .unwrap_or(-1) as u32;
+                              let state = self.canvas_state;
+          '''),
+           # --- drawBitmap head ---
+           ('''                "drawBitmap" => {
+                              let bitmap = object_arg(args, 1)?;
+                              let x = float_arg(args, 2)?;
+                              let y = float_arg(args, 3)?;
+          ''',
+            '''                "drawBitmap" => {
+                              let bitmap = match object_arg(args, 1) {
+                                  Ok(bitmap) => bitmap,
+                                  Err(_) => return Ok(Value::Void),
+                              };
+                              let (x, y, dst_size) = match args.get(2) {
+                                  Some(Value::Object(_)) => {
+                                      let dst = match args.get(3) {
+                                          Some(Value::Object(rect)) => self.rect_values(*rect),
+                                          _ => [0.0; 4],
+                                      };
+                                      (dst[0], dst[1], Some((dst[2] - dst[0], dst[3] - dst[1])))
+                                  }
+                                  _ => (float_arg(args, 2)?, float_arg(args, 3)?, None),
+                              };
+          '''),
+           ('''                                state.y + y * state.scale_y,
+                                          image_width as f32 * state.scale_x,
+                                          image_height as f32 * state.scale_y,
+                                          texture,''',
+            '''                                state.y + y * state.scale_y,
+                                          dst_size.map_or(image_width as f32, |size| size.0) * state.scale_x,
+                                          dst_size.map_or(image_height as f32, |size| size.1) * state.scale_y,
+                                          texture,'''),
+           # --- Bitmap factories ---
+           ('''                "createBitmap" => {
+                              let source = object_arg(args, 0)?;
+                              let bitmap = self.alloc_bitmap(
+                                  self.object_field_int(source, "width").unwrap_or(320),
+                                  self.object_field_int(source, "height").unwrap_or(480),
+                              );
+                              self.copy_drawable_fields(source, bitmap);
+                              Ok(Value::Object(bitmap))
+                          }''',
+            '''                "createBitmap" | "createScaledBitmap" => {
+                              if let Some(Value::Int(width)) = args.first() {
+                                  // createBitmap(width, height, Config): blank bitmap
+                                  let height = int_arg(args, 1).unwrap_or(480);
+                                  return Ok(Value::Object(self.alloc_bitmap(*width, height)));
+                              }
+                              let source = object_arg(args, 0)?;
+                              let source_width = self.object_field_int(source, "width").unwrap_or(320);
+                              let source_height = self.object_field_int(source, "height").unwrap_or(480);
+                              let (width, height) = if method_name == "createScaledBitmap" {
+                                  (
+                                      int_arg(args, 1).unwrap_or(source_width),
+                                      int_arg(args, 2).unwrap_or(source_height),
+                                  )
+                              } else if args.len() >= 5 && matches!(args.get(3), Some(Value::Int(_))) {
+                                  (
+                                      int_arg(args, 3).unwrap_or(source_width),
+                                      int_arg(args, 4).unwrap_or(source_height),
+                                  )
+                              } else {
+                                  (source_width, source_height)
+                              };
+                              let bitmap = self.alloc_bitmap(width, height);
+                              self.copy_drawable_fields(source, bitmap);
+                              self.set_object_field(bitmap, "width", Value::Int(width.max(1)));
+                              self.set_object_field(bitmap, "height", Value::Int(height.max(1)));
+                              Ok(Value::Object(bitmap))
+                          }
+                          "getPixel" => Ok(Value::Int(0)),'''),
+          ])
+          print('graphics gaps patched')
+          __DH_PY_GFX__
+          python3 /tmp/gfx_fix.py
+
       - name: Perf - O(1) class lookup, memoised virtual dispatch, cached Class.getDeclaredFields
         run: |
           set -e
