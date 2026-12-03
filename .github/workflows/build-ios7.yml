@@ -5141,6 +5141,30 @@ jobs:
       __DH_PYTARGET__
       python3 /tmp/touch_target_fix.py
 
+   - name: SystemClock.sleep outside draw-thread slices (touch handlers call it) is a no-op
+     run: |
+      set -e
+      cat > /tmp/sleep_fix.py <<'__DH_PYSLEEP__'
+      # Log: "touch dispatch failed: framework method Landroid/os/SystemClock;->sleep is not implemented ... in RSLSurfaceView->onTouchEvent"
+      # RSLSurfaceView.onTouchEvent throttles with SystemClock.sleep(50). It only existed inside draw-thread slices, so the first
+      # tap aborted half-way and left the game in an inconsistent state (draw thread then spun at 6M steps/slice, blank frames).
+      import sys
+      p = 'src/vm.rs'
+      s = open(p).read()
+      if 'dh_sleep_noop' in s:
+          print('sleep fix already patched'); sys.exit(0)
+      a = '        if class_name == "Ljava/lang/Thread;" && method_name == "sleep" {\n'
+      if s.count(a) != 1:
+          sys.exit('anchor missing or ambiguous (%d): Thread.sleep' % s.count(a))
+      b = ('        if class_name == "Landroid/os/SystemClock;" && method_name == "sleep" && !self.in_thread_slice {\n'
+           '            // dh_sleep_noop\n'
+           '            return Ok(Value::Void);\n'
+           '        }\n') + a
+      open(p, 'w').write(s.replace(a, b, 1))
+      print('sleep fix patched')
+      __DH_PYSLEEP__
+      python3 /tmp/sleep_fix.py
+
    - name: Cooperative threads, SurfaceHolder callbacks and activity lifecycle (starts the game's draw thread)
      run: |
       set -e
