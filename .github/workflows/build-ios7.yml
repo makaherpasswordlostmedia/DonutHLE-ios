@@ -3877,6 +3877,28 @@ jobs:
           __DH_PY18__
           python3 /tmp/steps_fix.py
 
+      - name: Fix const/4 sign extension (-1 was loaded as 15; broke `j--` loops in quicksort, RSL/n crashed every slice)
+        run: |
+          set -e
+          cat > /tmp/const4_fix.py <<'__DH_PY_C4__'
+          # const/4 vA, #+B: B is a SIGNED 4-bit literal in the top nibble. `((insn >> 12) & 0x0f) as i8` yields 0..15 with no
+          # sign extension, so -1 became 15. Armored Strike a/h compares ints via cl.k -> 15 instead of -1, the quicksort in
+          # a/f.a decrements j below zero and dies with `array index out of bounds` (pc 68); the loader thread RSL/n then
+          # restarted on every slice and re-ran all resource init (~13 s/frame). Arithmetic shift of the i16 sign-extends.
+          import sys
+          p = 'src/vm.rs'
+          s = open(p).read()
+          a = 'let literal = ((instruction >> 12) & 0x0f) as i8 as i32;'
+          b = 'let literal = ((instruction as i16) >> 12) as i32;'
+          if b in s and a not in s:
+              print('const/4 fix already patched'); sys.exit(0)
+          if s.count(a) != 1:
+              sys.exit('anchor missing or ambiguous (%d): const/4 literal' % s.count(a))
+          open(p, 'w').write(s.replace(a, b, 1))
+          print('const/4 fix patched')
+          __DH_PY_C4__
+          python3 /tmp/const4_fix.py
+
       - name: Fix aput opcode (0x4b was executed as aget; caused endless array-init loops)
         run: |
           set -e
@@ -7213,6 +7235,108 @@ jobs:
           print('patched texture cache + slice gate')
           __DH_PY25__
           python3 /tmp/texcache_fix.py
+
+      - name: Perf - O(1) class lookup, memoised virtual dispatch, cached Class.getDeclaredFields
+        run: |
+          set -e
+          cat > /tmp/perf_hot_fix.py <<'__DH_PY_PERF__'
+          # Hot-path speedups for the VM (all pure lookups, behaviour unchanged):
+          #  1. DexFile::find_class was a linear scan over every class with string compares; called per virtual call / is_assignable /
+          #     Field.getInt. Now a name -> index map built once at parse time.
+          #  2. Vm::instance_method_index rescanned all ~7.4k method ids (string compares) for every invoke-virtual/interface.
+          #     Its result depends only on (dex, receiver class, referenced method), so it is memoised.
+          #  3. Class.getDeclaredFields scanned the whole field table per call (R$* reflection runs once per resource).
+          import sys
+
+          def edit(path, edits):
+              s = open(path).read()
+              for a, b in edits:
+                  if s.count(a) != 1:
+                      sys.exit('anchor missing or ambiguous (%d) in %s: %r' % (s.count(a), path, a[:80]))
+                  s = s.replace(a, b, 1)
+              open(path, 'w').write(s)
+
+          if 'class_index' in open('src/dalvik.rs').read():
+              print('perf hot paths already patched'); sys.exit(0)
+
+          edit('src/dalvik.rs', [
+           ('    pub field_keys: Vec<String>, // DH_FIELD_RESOLVE\n}',
+            '    pub field_keys: Vec<String>, // DH_FIELD_RESOLVE\n    /// class name -> index into `classes` (first definition wins, like the old linear scan).\n    pub class_index: std::collections::HashMap<String, usize>,\n}'),
+           ('        let field_keys = resolve_field_keys(&reader, class_defs_size, class_defs_off, &types, &fields, &classes);\n        Ok(Self {',
+            '        let field_keys = resolve_field_keys(&reader, class_defs_size, class_defs_off, &types, &fields, &classes);\n        let mut class_index = std::collections::HashMap::with_capacity(classes.len());\n        for (index, class) in classes.iter().enumerate() {\n            class_index.entry(class.name.clone()).or_insert(index);\n        }\n        Ok(Self {'),
+           ('            field_keys,\n        })',
+            '            field_keys,\n            class_index,\n        })'),
+           ('        self.classes.iter().find(|class| class.name == name)\n',
+            '        self.class_index.get(name).and_then(|&index| self.classes.get(index))\n'),
+          ])
+
+          edit('src/vm.rs', [
+           ('    fn instance_method_index(&self, object: ObjectId, referenced_index: usize) -> Option<usize> {\n        let referenced = self.dex.method_id(referenced_index)?;',
+            '''    fn instance_method_index(&self, object: ObjectId, referenced_index: usize) -> Option<usize> {
+                  thread_local! {
+                      static CACHE: std::cell::RefCell<
+                          std::collections::HashMap<(usize, usize), std::collections::HashMap<String, Option<usize>>>,
+                      > = std::cell::RefCell::new(std::collections::HashMap::new());
+                  }
+                  let key = (std::ptr::addr_of!(*self.dex) as usize, referenced_index);
+                  let class_name = match self.heap_object(object)? {
+                      HeapObject::Instance { class_name, .. } => class_name,
+                      _ => return None,
+                  };
+                  if let Some(hit) = CACHE.with(|cache| {
+                      cache
+                          .borrow()
+                          .get(&key)
+                          .and_then(|by_class| by_class.get(class_name.as_str()))
+                          .copied()
+                  }) {
+                      return hit;
+                  }
+                  let result = self.instance_method_index_uncached(object, referenced_index);
+                  CACHE.with(|cache| {
+                      cache
+                          .borrow_mut()
+                          .entry(key)
+                          .or_default()
+                          .insert(class_name.clone(), result);
+                  });
+                  result
+              }
+
+              fn instance_method_index_uncached(&self, object: ObjectId, referenced_index: usize) -> Option<usize> {
+                  let referenced = self.dex.method_id(referenced_index)?;'''),
+           ('''            let names: Vec<String> = self
+                          .dex
+                          .fields
+                          .iter()
+                          .filter(|field| field.class_name == descriptor)
+                          .map(|field| field.name.clone())
+                          .collect();''',
+            '''            thread_local! {
+                          static FIELD_NAMES: std::cell::RefCell<
+                              std::collections::HashMap<(usize, String), Vec<String>>,
+                          > = std::cell::RefCell::new(std::collections::HashMap::new());
+                      }
+                      let names_key = (std::ptr::addr_of!(*self.dex) as usize, descriptor.clone());
+                      let cached_names = FIELD_NAMES.with(|cache| cache.borrow().get(&names_key).cloned());
+                      let names: Vec<String> = match cached_names {
+                          Some(names) => names,
+                          None => {
+                              let names: Vec<String> = self
+                                  .dex
+                                  .fields
+                                  .iter()
+                                  .filter(|field| field.class_name == descriptor)
+                                  .map(|field| field.name.clone())
+                                  .collect();
+                              FIELD_NAMES.with(|cache| cache.borrow_mut().insert(names_key, names.clone()));
+                              names
+                          }
+                      };'''),
+          ])
+          print('perf hot paths patched')
+          __DH_PY_PERF__
+          python3 /tmp/perf_hot_fix.py
 
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
