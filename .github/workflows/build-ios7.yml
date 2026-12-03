@@ -8400,7 +8400,7 @@ jobs:
           __DH_PY_MENU__
           python3 /tmp/menu_fix.py
 
-      - name: Canvas gaps (clipRect via scissor, Path/drawPath/drawOval/drawCircle, Canvas(Bitmap) no longer paints the screen, "IGNORED by core" log)
+      - name: Canvas gaps + render diagnostics (clipRect, Path/drawPath/drawOval, Canvas(Bitmap) guard, DRAW-SUMMARY / TRACE / RES-BITMAP / PIXELS log lines)
         run: |
           set -e
           cat > /tmp/dh_geom.rs <<'__DH_RS_GEOM__'
@@ -8573,6 +8573,94 @@ jobs:
                   if count == 1 || count == 1000 || count == 100000 {
                       crate::dhlog::log(&format!("IGNORED by core: {key} (call #{count}); the game used it and nothing was drawn"));
                   }
+              }
+          }
+
+          static DH_TRACE: [std::sync::atomic::AtomicU32; 2] = [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+
+          fn dh_trace_count(slot: usize) -> u32 {
+              DH_TRACE[slot.min(1)].load(std::sync::atomic::Ordering::Relaxed)
+          }
+
+          /// Counts a call in `slot`; true for the first `window` calls of every `period`.
+          fn dh_trace_window(slot: usize, period: u32, window: u32) -> bool {
+              let n = DH_TRACE[slot.min(1)].fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+              n % period < window
+          }
+
+          fn dh_log_limited(kind: &str, limit: u32, msg: String) {
+              use std::collections::HashMap;
+              use std::sync::Mutex;
+              static COUNTS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+              if let Ok(mut guard) = COUNTS.lock() {
+                  let map = guard.get_or_insert_with(HashMap::new);
+                  let n = map.entry(kind.to_owned()).or_insert(0);
+                  *n += 1;
+                  if *n <= limit {
+                      crate::dhlog::log(&format!("{kind}: {msg}"));
+                  }
+              }
+          }
+
+          #[derive(Default, Clone)]
+          struct DhBmpStat {
+              calls: u32,
+              no_texture: u32,
+              offscreen: u32,
+              last: [f32; 4],
+          }
+
+          /// Per-image outcome of drawBitmap, summarised every 1500 calls.
+          fn dh_bitmap_stat(path: Option<&str>, tex_ok: bool, rect: [f32; 4], surface: (i32, i32)) {
+              use std::sync::Mutex;
+              static STATS: Mutex<(u32, Vec<(String, DhBmpStat)>)> = Mutex::new((0, Vec::new()));
+              let Ok(mut guard) = STATS.lock() else { return };
+              let key = path.unwrap_or("<no path>").to_owned();
+              let off = rect[0] + rect[2] <= 0.0 || rect[1] + rect[3] <= 0.0 || rect[0] >= surface.0 as f32 || rect[1] >= surface.1 as f32;
+              guard.0 += 1;
+              let idx = match guard.1.iter().position(|(k, _)| *k == key) {
+                  Some(i) => i,
+                  None => {
+                      guard.1.push((key, DhBmpStat::default()));
+                      guard.1.len() - 1
+                  }
+              };
+              {
+                  let entry = &mut guard.1[idx].1;
+                  entry.calls += 1;
+                  if !tex_ok {
+                      entry.no_texture += 1;
+                  }
+                  if off {
+                      entry.offscreen += 1;
+                  }
+                  entry.last = rect;
+              }
+              if guard.0 >= 1500 {
+                  let mut rows = guard.1.clone();
+                  rows.sort_by(|a, b| b.1.calls.cmp(&a.1.calls));
+                  crate::dhlog::log(&format!(
+                      "DRAW-SUMMARY: last 1500 drawBitmap calls, screen {}x{}, {} distinct images",
+                      surface.0,
+                      surface.1,
+                      rows.len()
+                  ));
+                  for (name, st) in rows.iter().take(30) {
+                      crate::dhlog::log(&format!(
+                          "  {:<42} calls {:>4}  no_texture {:>4}  fully_offscreen {:>4}  last screen rect x={:.0} y={:.0} w={:.0} h={:.0}{}",
+                          name,
+                          st.calls,
+                          st.no_texture,
+                          st.offscreen,
+                          st.last[0],
+                          st.last[1],
+                          st.last[2],
+                          st.last[3],
+                          if st.no_texture == st.calls { "  <-- NEVER DRAWN: no texture / no image path" } else if st.offscreen == st.calls { "  <-- ALWAYS OFFSCREEN" } else { "" }
+                      ));
+                  }
+                  guard.0 = 0;
+                  guard.1.clear();
               }
           }
           __DH_RS_GEOM__
@@ -8770,10 +8858,149 @@ jobs:
               }
 
               fn fill_rect_solid(&mut self, rect: [f32; 4], paint: Option<&Value>) {''', 'helpers')
+
+          # 10. frame trace: what drawBitmap / drawText really receive (windowed so the log stays small)
+          once('                    let path = self.object_field_string(bitmap, "path");\n                    if let Some(path) = path {',
+          '''                    let path = self.object_field_string(bitmap, "path");
+                              let tex_ok = path.as_deref().map_or(false, |p| self.cached_texture(p).is_some());
+                              {
+                                  let st = self.canvas_state;
+                                  let bw = dst_size.map_or(self.object_field_int(bitmap, "width").unwrap_or(0) as f32, |d| d.0);
+                                  let bh = dst_size.map_or(self.object_field_int(bitmap, "height").unwrap_or(0) as f32, |d| d.1);
+                                  dh_bitmap_stat(
+                                      path.as_deref(),
+                                      tex_ok,
+                                      [st.x + x * st.scale_x, st.y + y * st.scale_y, bw * st.scale_x, bh * st.scale_y],
+                                      self.framework.surface_size,
+                                  );
+                              }
+                              if dh_trace_window(0, 1200, 30) {
+                                  crate::dhlog::log(&format!(
+                                      "TRACE drawBitmap #{}: bitmap {}x{} path={:?} texture_ok={} at ({:.0},{:.0}) dst={:?} src={:?} canvas=({:.0},{:.0} x{:.2},{:.2}) clip={:?}",
+                                      dh_trace_count(0),
+                                      self.object_field_int(bitmap, "width").unwrap_or(-1),
+                                      self.object_field_int(bitmap, "height").unwrap_or(-1),
+                                      path, tex_ok, x, y, dst_size, src_rect,
+                                      self.canvas_state.x, self.canvas_state.y, self.canvas_state.scale_x, self.canvas_state.scale_y,
+                                      self.canvas_state.clip
+                                  ));
+                              }
+                              if let Some(path) = path {''', 'trace bitmap')
+          once('                    let align = self.object_field_string(paint, "align");\n',
+          '''                    let align = self.object_field_string(paint, "align");
+                              if text.is_empty() {
+                                  dh_log_limited("EMPTY-TEXT", 20, format!("drawText with an empty string at ({:.0},{:.0}) - a label whose resource string was missing?", x, y));
+                              }
+                              if dh_trace_window(1, 300, 10) {
+                                  crate::dhlog::log(&format!(
+                                      "TRACE drawText #{}: {:?} at ({:.0},{:.0}) size {} color {:#010x} align {:?} canvas=({:.0},{:.0} x{:.2},{:.2}) clip={:?}",
+                                      dh_trace_count(1), text, x, y, size, color, align,
+                                      self.canvas_state.x, self.canvas_state.y, self.canvas_state.scale_x, self.canvas_state.scale_y,
+                                      self.canvas_state.clip
+                                  ));
+                              }
+          ''', 'trace text')
+
+          # 11. resource / bitmap creation logs
+          once('        .unwrap_or_else(|| self.alloc_bitmap(320, 480));\n        if let Some(path) = path {\n            self.set_object_field(bitmap, "path", Value::String(path));\n        }\n        bitmap\n    }',
+          '''        .unwrap_or_else(|| self.alloc_bitmap(320, 480));
+                  if let Some(path) = path {
+                      self.set_object_field(bitmap, "path", Value::String(path));
+                  }
+                  dh_log_limited(
+                      "RES-BITMAP",
+                      90,
+                      format!(
+                          "decodeResource id={} (0x{:x}) -> path={:?} size={}x{}{}",
+                          id,
+                          id,
+                          self.object_field_string(bitmap, "path"),
+                          self.object_field_int(bitmap, "width").unwrap_or(-1),
+                          self.object_field_int(bitmap, "height").unwrap_or(-1),
+                          if self.object_field_string(bitmap, "path").is_none() { "   <-- NO IMAGE FOR THIS RESOURCE ID: blank 320x480 placeholder, nothing will be drawn" } else { "" }
+                      ),
+                  );
+                  bitmap
+              }''', 'res bitmap log')
+          once('                    let resource_value = self.framework.resources.get(id).cloned();\n                    let values = match resource_value {',
+          '''                    let resource_value = self.framework.resources.get(id).cloned();
+                              dh_log_limited(
+                                  "STRING-ARRAY",
+                                  60,
+                                  format!(
+                                      "getStringArray id={} (0x{:x}) found={}{}",
+                                      id,
+                                      id,
+                                      resource_value.is_some(),
+                                      if resource_value.is_none() { "   <-- MISSING: the game gets 3 empty strings (menu labels blank / wrong count)" } else { "" }
+                                  ),
+                              );
+                              let values = match resource_value {''', 'string array log')
+          once('                    let id = int_arg(args, 1).unwrap_or(0) as u32;\n                    Ok(match self.framework.resources.get(id) {',
+          '''                    let id = int_arg(args, 1).unwrap_or(0) as u32;
+                              if self.framework.resources.get(id).is_none() {
+                                  dh_log_limited("STRING-MISSING", 40, format!("getString id={} (0x{:x}) not found in resources", id, id));
+                              }
+                              Ok(match self.framework.resources.get(id) {''', 'string log')
+          once('                    Ok(Value::Object(bitmap))\n                }\n                "getPixel" => Ok(Value::Int(0)),',
+          '''                    dh_log_limited(
+                                  "BITMAP-DERIVED",
+                                  60,
+                                  format!(
+                                      "{} {}x{} path={:?} -> {}x{} path={:?}",
+                                      method_name,
+                                      source_width,
+                                      source_height,
+                                      self.object_field_string(source, "path"),
+                                      width,
+                                      height,
+                                      self.object_field_string(bitmap, "path")
+                                  ),
+                              );
+                              Ok(Value::Object(bitmap))
+                          }
+                          "getPixel" => Ok(Value::Int(0)),''', 'derived bitmap log')
+
           s += GEOM
           s = s.replace('// ---- dh_canvas2: Path', '// ---- dh_canvas2: Path', 1)
           open(p, 'w').write(s)
           print('canvas2 patched')
+
+          ios_path = 'ios/DHScreenView.m'
+          t = open(ios_path).read()
+          old = """    glDisable(GL_SCISSOR_TEST);
+              glBindRenderbufferOES(GL_RENDERBUFFER_OES, _rbo);
+              [_ctx presentRenderbuffer:GL_RENDERBUFFER_OES];
+              dhTicks++;"""
+          new = """    glDisable(GL_SCISSOR_TEST);
+              if (dhTicks < 3 || (dhTicks % 90) == 0) {
+                  // what is REALLY in the framebuffer: sample a 16x10 grid over the game viewport
+                  enum { PC = 16, PR = 10 };
+                  uint32_t seen[PC * PR]; unsigned cnt[PC * PR]; int uniq = 0;
+                  for (int r = 0; r < PR; r++) for (int c = 0; c < PC; c++) {
+                      uint8_t px[4] = {0, 0, 0, 0};
+                      GLint sx = (GLint)(_rx + (c + 0.5) * _vw * _scale / PC), sy = (GLint)(_ry + (r + 0.5) * _vh * _scale / PR);
+                      glReadPixels(sx, sy, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+                      uint32_t v = ((uint32_t)px[0] << 16) | ((uint32_t)px[1] << 8) | px[2];
+                      int k = 0; while (k < uniq && seen[k] != v) k++;
+                      if (k == uniq) { seen[uniq] = v; cnt[uniq] = 0; uniq++; }
+                      cnt[k]++;
+                  }
+                  int top = 0; for (int k = 1; k < uniq; k++) if (cnt[k] > cnt[top]) top = k;
+                  DHLOGF(@"PIXELS tick %u: 160 samples over the game area, %d distinct colours, most common #%06x x%u%@",
+                         dhTicks + 1, uniq, seen[top], cnt[top],
+                         uniq <= 2 ? @"  <-- screen is (almost) a single flat colour: the draws are NOT reaching the framebuffer" : @"");
+              }
+              glBindRenderbufferOES(GL_RENDERBUFFER_OES, _rbo);
+              [_ctx presentRenderbuffer:GL_RENDERBUFFER_OES];
+              dhTicks++;"""
+          assert t.count(old) == 1, 'ios anchor'
+          t = t.replace(old, new, 1)
+          old2 = "if (dhTicks <= 3 || emptyChanged ||"
+          assert t.count(old2) == 1, 'ios anchor 2'
+          t = t.replace(old2, "if (dhTicks <= 3 || (dhTicks % 90) == 0 || emptyChanged ||", 1)
+          open(ios_path, 'w').write(t)
+          print('ios pixel probe patched')
           __DH_PY_CANVAS2__
           python3 /tmp/canvas2_fix.py
 
