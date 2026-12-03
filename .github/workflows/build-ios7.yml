@@ -15,6 +15,9 @@ name: Build DonutHLE iOS 7 (armv7)
 #   - SurfaceView re-attach (Armored Strike onSwitchToWindow): surfaceCreated/Changed are delivered again to the new draw thread.
 #     Diagnostics in Documents/donuthle.log: VM stack + last calls on frame/thread errors, per-frame GLES digest, VM state,
 #     auto-stub summary, GL framebuffer status/errors, draw-op counts per tick, presenter stalls, runner heartbeat.
+#   - native Android screens: Armored Strike's Player Setup / Game Rules windows are Android layouts (EditText, Button ...), not canvas
+#     drawings, so DonutHLE shows nothing and the Start button cannot be pressed ("black screen" after PLAY GAME). A per-frame
+#     watchdog logs "WINDOW:" / "NATIVE-UI:" lines, explains it on the red banner and presses the window's main button.
 # Then: Rust staticlib for armv7-apple-ios7 (-Zbuild-std) + Theos app, cross-compiled on Linux. Outputs .ipa and .deb.
 # Toolchain/SDK steps follow ioskvm's ios.yml (Theos + L1ghtmann vanilla clang + iPhoneOS 9.3 SDK).
 
@@ -9508,6 +9511,300 @@ jobs:
       print('offscreen fix patched')
       __DH_PYOFF__
       python3 /tmp/offscreen_fix.py
+
+   - name: Fix native Android layout windows (Player Setup / Game Rules cannot be drawn and froze the game) + WINDOW / NATIVE-UI diagnostics
+     run: |
+      set -e
+      cat > /tmp/native_window_fix.py <<'__DH_PY_NATIVE_WINDOW__'
+      # DH_NATIVE_WINDOW - Armored Strike froze after PLAY GAME (red banner "Black screen: ... drew nothing").
+      #
+      # Root cause (found by disassembling classes.dex, see donuthle.log of the freeze):
+      #   * PLAY GAME -> ArmoredStrike.switchToWindow(mPlayerSetupWindow). armoredStrike/bw ("PSW", extends RSL/bj extends RSL/bv) is built
+      #     with a layout resource id (RSL/bv.h >= 0, res/layout/player_setup_window.xml). RSLMainApp.onSwitchToWindow() then inflates it:
+      #     EditText player names, RSLIconPicker icons and a Start Button are NATIVE ANDROID WIDGETS laid over the SurfaceView, and
+      #     bw.c_() ("End game from PSW.onShow") only wires them up. Nothing is drawn on the canvas for such a window.
+      #   * DonutHLE has no widget renderer, so every frame has 0 draw calls, the last canvas picture stays on screen and the Start button
+      #     can never be pressed: that is the "hang". (The MediaPlayer/ca->l hot methods in the log are just the per-frame music tick.)
+      #   * Game Rules (armoredStrike/ah, res/layout/game_rules_window.xml) is the next native window; its Start button (ah$6) starts the game.
+      #
+      # Fix: a watchdog at the start of every frame (Vm::dh_layout_tick)
+      #   1. logs every window change ("WINDOW: a -> b ...") and, for a native layout window, a full report (class, layout id, the click
+      #      listeners the game registered) and puts the explanation on the red banner;
+      #   2. after ~2 s (or on a tap, after 8 frames) presses the window's main button: the LAST click listener registered through
+      #      View.setOnClickListener (Game Rules: Start). Player Setup validates EditText/IconPicker state that we only stub, so for it the
+      #      window the click would lead to (mGameRulesWindow) is switched to directly, exactly as bw$1.onClick does after validation;
+      #   3. retries every 90 frames (max 8) and logs the VM error + stack if a handler fails, so the next log names the real problem.
+      import re
+      import sys
+
+      MARK = 'DH_NATIVE_WINDOW'
+      path = 'src/vm.rs'
+      s = open(path).read()
+      if MARK in s:
+          print('native window fix already applied')
+          sys.exit(0)
+
+
+      def once(name, old, new):
+          global s
+          n = s.count(old)
+          if n != 1:
+              sys.exit('anchor problem (%s): expected 1, found %d' % (name, n))
+          s = s.replace(old, new, 1)
+
+
+      # 1. state
+      once('struct',
+           '    dh_replay_depth: u32,\n',
+           '    dh_replay_depth: u32,\n'
+           '    dh_click_listeners: Vec<(ObjectId, ObjectId)>, // DH_NATIVE_WINDOW: (view, OnClickListener) of the current native window\n'
+           '    dh_window: Option<ObjectId>,\n'
+           '    dh_window_frames: u32,\n'
+           '    dh_next_try: u32,\n'
+           '    dh_last_try: u32,\n'
+           '    dh_window_attempts: u32,\n'
+           '    dh_native_cause: bool,\n')
+      once('init',
+           '            dh_replay_depth: 0,\n',
+           '            dh_replay_depth: 0,\n'
+           '            dh_click_listeners: Vec::new(),\n'
+           '            dh_window: None,\n'
+           '            dh_window_frames: 0,\n'
+           '            dh_next_try: 60,\n'
+           '            dh_last_try: 0,\n'
+           '            dh_window_attempts: 0,\n'
+           '            dh_native_cause: false,\n')
+
+      # 2. remember button handlers
+      once('setOnClickListener',
+           '            if method_name == "setOnTouchListener" {\n',
+           '''            if method_name == "setOnClickListener" {
+                      // DH_NATIVE_WINDOW: remember the button handlers of native layout windows (setOnClickListener(null) removes one)
+                      let view = object_arg(args, 0)?;
+                      self.dh_click_listeners.retain(|(known, _)| *known != view);
+                      if let Some(Value::Object(listener)) = args.get(1) {
+                          self.dh_click_listeners.push((view, *listener));
+                      }
+                      return Ok(Value::Void);
+                  }
+                  if method_name == "setOnTouchListener" {
+      ''')
+
+      # 3. the watchdog itself
+      helpers = r'''    // DH_NATIVE_WINDOW
+          /// Static object field whose key (`Lowner;->name:type`) contains `part`; a key starting with `prefer` wins.
+          fn dh_static_object(&self, prefer: &str, part: &str) -> Option<ObjectId> {
+              let mut found = None;
+              for (key, value) in self.static_fields.iter() {
+                  if let Value::Object(id) = value {
+                      if key.contains(part) {
+                          if key.starts_with(prefer) {
+                              return Some(*id);
+                          }
+                          found = Some(*id);
+                      }
+                  }
+              }
+              found
+          }
+
+          fn dh_class_of(&self, id: ObjectId) -> String {
+              match self.heap_object(id) {
+                  Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                  _ => "?".to_owned(),
+              }
+          }
+
+          fn dh_native_note(&mut self, text: String) {
+              crate::dhlog::set_cause(text);
+              self.dh_native_cause = true;
+          }
+
+          /// One line per registered button: view id and the class of its OnClickListener.
+          fn dh_listener_summary(&self) -> String {
+              if self.dh_click_listeners.is_empty() {
+                  return "none".to_owned();
+              }
+              self.dh_click_listeners
+                  .iter()
+                  .map(|(view, listener)| {
+                      let id = self
+                          .object_field_int(*view, "view_id")
+                          .map_or_else(|| "?".to_owned(), |id| format!("0x{id:x}"));
+                      format!("view {} (id {}) -> {}", view, id, self.dh_class_of(*listener))
+                  })
+                  .collect::<Vec<_>>()
+                  .join("; ")
+          }
+
+          /// RSL games (Armored Strike) show some screens as plain Android layouts (EditText, Button, Spinner ...) on top of the
+          /// SurfaceView. We cannot draw widgets, so such a window would stay invisible and its Start button unreachable for ever.
+          /// Runs at the start of every frame: logs window changes, explains the blank screen and presses the window's main button.
+          fn dh_layout_tick(&mut self) {
+              let Some(window) = self.dh_static_object("Lcom/requiem/RSL/RSLMainApp;", "->currentWindow:") else {
+                  return;
+              };
+              let layout = self
+                  .object_field_int(window, "Lcom/requiem/RSL/bv;->h:I")
+                  .unwrap_or(-1);
+              if self.dh_window != Some(window) {
+                  let previous = self
+                      .dh_window
+                      .map_or_else(|| "none".to_owned(), |id| self.dh_class_of(id));
+                  let kind = if layout >= 0 {
+                      format!(
+                          "ANDROID LAYOUT window (layout resource 0x{layout:x}): its Buttons/EditTexts/Spinners are native widgets that DonutHLE cannot draw"
+                      )
+                  } else {
+                      "canvas window".to_owned()
+                  };
+                  crate::dhlog::log(&format!(
+                      "WINDOW: {} -> {} (after {} frames on the previous one); {}",
+                      previous,
+                      self.dh_class_of(window),
+                      self.dh_window_frames,
+                      kind
+                  ));
+                  self.dh_window = Some(window);
+                  self.dh_window_frames = 0;
+                  self.dh_next_try = 60;
+                  self.dh_last_try = 0;
+                  self.dh_window_attempts = 0;
+                  self.dh_click_listeners.clear();
+                  if self.dh_native_cause {
+                      crate::dhlog::set_cause(String::new());
+                      self.dh_native_cause = false;
+                  }
+              }
+              self.dh_window_frames = self.dh_window_frames.saturating_add(1);
+              if layout < 0 {
+                  return;
+              }
+              let class = self.dh_class_of(window);
+              let short = crate::dhlog::short_class(&class);
+              if self.dh_window_frames == 40 {
+                  // by now onShow (c_) has wired the widgets up
+                  crate::dhlog::log(&format!(
+                      "NATIVE-UI: {class} layout 0x{layout:x} - no draw calls are possible for this window. Click listeners registered by the game: {}. Will press the last one (the main button) after frame 60 or on a tap.",
+                      self.dh_listener_summary()
+                  ));
+                  self.dh_native_note(format!(
+                      "NATIVE ANDROID SCREEN: window {short} (layout 0x{layout:x}) is made of Android widgets (EditText/Button/...) which DonutHLE cannot draw, so frames are empty and the old picture stays. Continuing automatically; tap the screen to continue now."
+                  ));
+              }
+              let tapped = matches!(self.static_fields.get("dh_touch_down"), Some(Value::Int(1)));
+              let due = self.dh_window_frames >= self.dh_next_try
+                  || (tapped
+                      && self.dh_window_frames >= 8
+                      && self.dh_window_frames >= self.dh_last_try + 10);
+              if !due {
+                  return;
+              }
+              self.dh_last_try = self.dh_window_frames;
+              self.dh_next_try = self.dh_window_frames + 90;
+              self.dh_window_attempts += 1;
+              if self.dh_window_attempts > 8 {
+                  if self.dh_window_attempts == 9 {
+                      crate::dhlog::log(&format!(
+                          "NATIVE-UI: giving up on {class}: 8 automatic attempts did not leave the window (listeners: {})",
+                          self.dh_listener_summary()
+                      ));
+                  }
+                  return;
+              }
+              // Screens whose click handler validates widget state that we only stub: go to the window the handler would switch to.
+              let skip_to: Option<&str> = match class.as_str() {
+                  "Lcom/requiem/armoredStrike/bw;" => Some("->mGameRulesWindow:"),
+                  _ => None,
+              };
+              if let Some(field) = skip_to {
+                  if let Some(next) = self.dh_static_object("", field) {
+                      crate::dhlog::log(&format!(
+                          "NATIVE-UI: attempt {} on {class}: its Start handler validates EditText/IconPicker widgets we cannot provide, so switching straight to {} (static {field}), as the handler does after validation",
+                          self.dh_window_attempts,
+                          self.dh_class_of(next)
+                      ));
+                      match self.run_named_method(
+                          "Lcom/requiem/RSL/RSLMainApp;",
+                          "switchToWindow",
+                          vec![Value::Object(next)],
+                      ) {
+                          Ok(_) => crate::dhlog::log("NATIVE-UI: switchToWindow returned normally"),
+                          Err(error) => {
+                              crate::dhlog::app_log("e", &format!("NATIVE-UI switchToWindow failed: {error}"));
+                              self.dh_native_note(format!(
+                                  "NATIVE ANDROID SCREEN {short}: switchToWindow failed: {}",
+                                  crate::dhlog::one_line(&error.to_string(), 200)
+                              ));
+                          }
+                      }
+                      self.dh_click_listeners.clear();
+                      return;
+                  }
+                  crate::dhlog::log(&format!(
+                      "NATIVE-UI: {class} should continue via static {field} but that field is not set yet; will retry"
+                  ));
+              }
+              // Generic: press the main button (the last click listener registered).
+              let Some((view, listener)) = self.dh_click_listeners.last().copied() else {
+                  crate::dhlog::log(&format!(
+                      "NATIVE-UI: attempt {} on {class}: the game registered no click listener, so there is nothing to press; the window is waiting for something else (a thread, a timer or a dialog)",
+                      self.dh_window_attempts
+                  ));
+                  return;
+              };
+              crate::dhlog::log(&format!(
+                  "NATIVE-UI: attempt {} on {class}: pressing view {} -> {}.onClick",
+                  self.dh_window_attempts,
+                  view,
+                  self.dh_class_of(listener)
+              ));
+              match self.run_instance_method(listener, "onClick", vec![Value::Object(view)]) {
+                  Ok(_) => crate::dhlog::log("NATIVE-UI: onClick returned normally"),
+                  Err(error) => {
+                      crate::dhlog::app_log("e", &format!("NATIVE-UI onClick failed: {error}"));
+                      self.dh_native_note(format!(
+                          "NATIVE ANDROID SCREEN {short}: the main button handler failed: {} at {}",
+                          crate::dhlog::one_line(&error.to_string(), 200),
+                          crate::dhlog::error_where()
+                      ));
+                  }
+              }
+          }
+
+          pub fn render_frame(&mut self, object: ObjectId, method_name: &str) -> Result<Value, VmError> {'''
+      once('helpers',
+           '    pub fn render_frame(&mut self, object: ObjectId, method_name: &str) -> Result<Value, VmError> {',
+           helpers)
+
+      once('tick call',
+           '        // Runnables queued by View.post / Handler.post / runOnUiThread / queueEvent run at the start of the frame\n',
+           '        self.dh_layout_tick(); // DH_NATIVE_WINDOW (before the queued runnables: onShow of a new window runs after it)\n'
+           '        // Runnables queued by View.post / Handler.post / runOnUiThread / queueEvent run at the start of the frame\n')
+      open(path, 'w').write(s)
+
+      # 4. banner: the cause is the useful part, so it comes first (the symptom text is long and the banner is cut at 1300 chars)
+      p2 = 'src/dhlog.rs'
+      d = open(p2).read()
+      old = '(false, false) => format!("{symptom}\\nCause: {cause}"),'
+      if d.count(old) != 1:
+          sys.exit('anchor problem (problem_text): expected 1, found %d' % d.count(old))
+      d = d.replace(old, '(false, false) => format!("Cause: {cause}\\n{symptom}"), // DH_NATIVE_WINDOW: cause first')
+      open(p2, 'w').write(d)
+
+      # 5. banner title
+      p3 = 'ios/DHGameViewController.m'
+      m = open(p3).read()
+      old = '_problemBanner.text = [NSString stringWithFormat:@"\\u26A0 Black screen: %@\\n\\nFull log: Documents/donuthle.log", msg];'
+      if m.count(old) != 1:
+          sys.exit('anchor problem (banner title): expected 1, found %d' % m.count(old))
+      m = m.replace(old,
+                    'NSString *dhTitle = [msg rangeOfString:@"NATIVE ANDROID SCREEN"].location != NSNotFound ? @"Native Android screen (cannot be drawn)" : @"Black screen"; // DH_NATIVE_WINDOW\n'
+                    '    _problemBanner.text = [NSString stringWithFormat:@"\\u26A0 %@: %@\\n\\nFull log: Documents/donuthle.log", dhTitle, msg];')
+      open(p3, 'w').write(m)
+      print('native window fix applied')
+      __DH_PY_NATIVE_WINDOW__
+      python3 /tmp/native_window_fix.py
 
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
