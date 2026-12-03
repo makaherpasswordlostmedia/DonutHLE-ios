@@ -8386,6 +8386,15 @@ jobs:
                   Some(Value::Long(value)) => Ok(*value as f32),
                   Some(Value::Void) | Some(Value::Null) => Ok(0.0),''', 'float_arg raw bits')
 
+
+          # Armored Strike is a landscape game (570x320 backgrounds, 570px title strip, 330px menu buttons) but the core gave it a
+          # 320x480 portrait surface, so the menu layout was cut/squashed (logo + a stray grey wedge, nothing else). Use 480x320.
+          lib = open('src/lib.rs').read()
+          old_dim = '            width: 320,\n            height: 480,\n'
+          if lib.count(old_dim) != 1:
+              sys.exit('anchor problem (VirtualScreen default): %d' % lib.count(old_dim))
+          open('src/lib.rs', 'w').write(lib.replace(old_dim, '            width: 480,\n            height: 320,\n', 1))
+          print('landscape 480x320 surface')
           open(p, 'w').write(s)
           print('menu fix patched')
           __DH_PY_MENU__
