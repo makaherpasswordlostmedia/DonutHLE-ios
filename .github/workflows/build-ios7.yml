@@ -7966,6 +7966,94 @@ jobs:
           __DH_PY_TEXT__
           python3 /tmp/text_fix.py
 
+      - name: Fix drawBitmap(Bitmap, Rect src, Rect dst, Paint) - apply the source sub-rect (menu buttons were whole sprite sheets squashed into each rect)
+        run: |
+          set -e
+          cat > /tmp/srcrect_fix.py <<'__DH_PY_SRCRECT__'
+          # Canvas.drawBitmap(Bitmap, Rect src, Rect dst, Paint): the source sub-rect was ignored, so the whole sprite sheet was
+          # squashed into every dst rect (menu buttons/labels of Armored Strike turned into one smeared picture).
+          import sys
+          p = 'src/vm.rs'
+          s = open(p).read()
+          if 'drawbitmap_src_rect' in s:
+              print('drawBitmap src rect already patched'); sys.exit(0)
+
+          def once(old, new, what):
+              global s
+              if s.count(old) != 1:
+                  sys.exit('anchor problem (%s): expected 1, found %d' % (what, s.count(old)))
+              s = s.replace(old, new, 1)
+
+          once('''                    let (x, y, dst_size) = match args.get(2) {
+                                  Some(Value::Object(_)) => {
+                                      let dst = match args.get(3) {
+                                          Some(Value::Object(rect)) => self.rect_values(*rect),
+                                          _ => [0.0; 4],
+                                      };
+                                      (dst[0], dst[1], Some((dst[2] - dst[0], dst[3] - dst[1])))
+                                  }
+                                  _ => (float_arg(args, 2)?, float_arg(args, 3)?, None),
+                              };
+          ''', '''                    // drawbitmap_src_rect: (Bitmap, Rect src, Rect dst, Paint) has 5 args; src may be null = whole bitmap.
+                              let rect_form = args.len() >= 5 && matches!(args.get(3), Some(Value::Object(_)));
+                              let src_rect: Option<[f32; 4]> = if rect_form {
+                                  match args.get(2) {
+                                      Some(Value::Object(rect)) => Some(self.rect_values(*rect)),
+                                      _ => None,
+                                  }
+                              } else {
+                                  None
+                              };
+                              let (x, y, dst_size) = if rect_form {
+                                  let dst = match args.get(3) {
+                                      Some(Value::Object(rect)) => self.rect_values(*rect),
+                                      _ => [0.0; 4],
+                                  };
+                                  (dst[0], dst[1], Some((dst[2] - dst[0], dst[3] - dst[1])))
+                              } else {
+                                  match args.get(2) {
+                                      // drawBitmap(Bitmap, Matrix, Paint): no matrix support, draw at the origin
+                                      Some(Value::Object(_)) => (0.0, 0.0, None),
+                                      _ => (float_arg(args, 2)?, float_arg(args, 3)?, None),
+                                  }
+                              };
+          ''', 'drawBitmap head')
+
+          once('''                            self.framework.gles.draw_textured_quad_pixels(
+                                          state.x + x * state.scale_x,
+                                          state.y + y * state.scale_y,
+                                          dst_size.map_or(image_width as f32, |size| size.0) * state.scale_x,
+                                          dst_size.map_or(image_height as f32, |size| size.1) * state.scale_y,
+                                          texture,
+          ''', '''                            let (u0, v0, u1, v1) = match src_rect {
+                                          Some([l, t, r, b])
+                                              if r > l && b > t && image_width > 0 && image_height > 0 =>
+                                          {
+                                              (
+                                                  (l / image_width as f32).clamp(0.0, 1.0),
+                                                  (t / image_height as f32).clamp(0.0, 1.0),
+                                                  (r / image_width as f32).clamp(0.0, 1.0),
+                                                  (b / image_height as f32).clamp(0.0, 1.0),
+                                              )
+                                          }
+                                          _ => (0.0, 0.0, 1.0, 1.0),
+                                      };
+                                      self.framework.gles.draw_textured_region_pixels(
+                                          state.x + x * state.scale_x,
+                                          state.y + y * state.scale_y,
+                                          dst_size.map_or(image_width as f32, |size| size.0) * state.scale_x,
+                                          dst_size.map_or(image_height as f32, |size| size.1) * state.scale_y,
+                                          texture,
+                                          u0,
+                                          v0,
+                                          u1,
+                                          v1,
+          ''', 'drawBitmap call')
+          open(p, 'w').write(s)
+          print('drawBitmap src rect patched')
+          __DH_PY_SRCRECT__
+          python3 /tmp/srcrect_fix.py
+
       - name: Give draw-thread slices a bigger instruction budget (slices were cut off by the 1M cap every frame)
         run: |
           set -e
