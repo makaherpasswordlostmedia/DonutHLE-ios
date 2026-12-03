@@ -9113,6 +9113,100 @@ jobs:
           __DH_PY_BAG__
           python3 /tmp/bag_fix.py
 
+      - name: Fix RSL draw thread (menu buttons stuck below the screen - update tick never ran)
+        run: |
+          set -e
+          cat > /tmp/rsl_update_tick_fix.py <<'__DH_PY_UPDATE_TICK__'
+          # DH_RSL_UPDATE_TICK - Armored Strike title menu: the three buttons (and their labels) are drawn at y=344/385/426 on a 320 px
+          # high screen, i.e. always off-screen (donuthle.log: "title_menu_button.png ... ALWAYS OFFSCREEN").
+          #
+          # Bytecode (classes.dex):
+          #   * armoredStrike/cx (title menu) slides the buttons in from below: m[i] starts at SCREEN_HEIGHT-148 (=172) and
+          #     cx.v() lowers it by 25 per tick. 172 + top(172) = 344 is exactly what the log shows, so the tick never runs.
+          #   * cx.v() is called from RSLSurfaceView$a.run() only when flag e ("single draw pass") is false:  if (!e) window.v();
+          #     run() clears e again right AFTER unlockCanvasAndPost (iput e = 0, 3 instructions later).
+          #   * Our cooperative scheduler ends the slice inside unlockCanvasAndPost (frame_steps = limit + 1), so the instructions
+          #     right after the call never execute: e is never cleared and v() is skipped for ever. The loop only keeps drawing
+          #     because e is stuck at 1 (h() would otherwise ask the thread to pause).
+          #   * h() also needs d (= window focus) and f (surface) to be true. d is set by RSLSurfaceView.onWindowFocusChanged(true),
+          #     but we only deliver that call to the Activity, never to the View (real Android delivers it to every attached View).
+          # Fixes:
+          #   1. unlockCanvasAndPost lets 3 more instructions run before the slice ends (covers `e = false; monitor-exit`).
+          #   2. onWindowFocusChanged(true) is delivered to the views that own the SurfaceHolder callbacks: once after the lifecycle
+          #      and again whenever a SurfaceView is re-attached (Armored Strike creates a new draw thread on every window switch).
+          import re
+          import sys
+
+          MARK = 'DH_RSL_UPDATE_TICK'
+          path = 'src/vm.rs'
+          s = open(path).read()
+          if MARK in s:
+              print('update tick fix already applied'); sys.exit(0)
+
+          def once(name, pattern, repl, regex=False):
+              global s
+              n = len(re.findall(pattern, s)) if regex else s.count(pattern)
+              if n != 1:
+                  sys.exit('anchor problem (%s): expected 1, found %d' % (name, n))
+              if regex:
+                  s = re.sub(pattern, repl, s, count=1)
+              else:
+                  s = s.replace(pattern, repl, 1)
+
+          # 1. let the instructions after unlockCanvasAndPost run
+          once('unlock',
+               r'(crate::dhlog::note_yield\("SurfaceHolder->unlockCanvasAndPost", self\.call_depth\);\n)(\s*)self\.frame_steps = THREAD_SLICE_LIMIT \+ 1;',
+               lambda m: (m.group(1)
+                          + m.group(2) + '// DH_RSL_UPDATE_TICK: let the 3 instructions after the call run (RSL: `e = false; monitor-exit`), then yield\n'
+                          + m.group(2) + 'self.frame_steps = THREAD_SLICE_LIMIT - 3;'),
+               regex=True)
+
+          # 2a. helper that delivers window focus to the views
+          once('helper',
+               '\n    /// First heap instance of an app class that can be drawn',
+               '''
+              // DH_RSL_UPDATE_TICK
+              /// Android delivers onWindowFocusChanged(true) to every attached View, not only to the Activity. RSLSurfaceView forwards it to
+              /// its draw thread (field d); without it the thread believes the window is unfocused and never runs the game's update tick.
+              pub fn deliver_view_focus(&mut self) {
+                  let mut views: Vec<ObjectId> = Vec::new();
+                  for (_, callback) in self.surface_callbacks.iter() {
+                      if !views.contains(callback) {
+                          views.push(*callback);
+                      }
+                  }
+                  for view in views {
+                      if !self.has_instance_method(view, "onWindowFocusChanged") {
+                          continue;
+                      }
+                      crate::dhlog::log(&format!("view focus: onWindowFocusChanged(true) -> {}", self.diag_class_of(view)));
+                      if let Err(error) = self.run_instance_method(view, "onWindowFocusChanged", vec![Value::Int(1)]) {
+                          crate::dhlog::app_log("e", &format!("onWindowFocusChanged (view) failed: {error}"));
+                      }
+                  }
+              }
+
+              /// First heap instance of an app class that can be drawn''')
+
+          # 2b. after the boot lifecycle
+          once('boot focus',
+               '        self.surface_events_on = true; // from now on (re)attaching a SurfaceView re-delivers its callbacks\n',
+               '        self.surface_events_on = true; // from now on (re)attaching a SurfaceView re-delivers its callbacks\n'
+               '        self.deliver_view_focus(); // DH_RSL_UPDATE_TICK\n')
+
+          # 2c. after a SurfaceView is (re)attached
+          once('re-attach focus',
+               r'(vec!\[Value::Object\(holder\), Value::Int\(4\), Value::Int\(width\), Value::Int\(height\)\],\n\s*\),\n)(\s*)\]',
+               lambda m: (m.group(1)
+                          + m.group(2) + '    ("onWindowFocusChanged", vec![Value::Int(1)]), // DH_RSL_UPDATE_TICK\n'
+                          + m.group(2) + ']'),
+               regex=True)
+
+          open(path, 'w').write(s)
+          print('update tick fix applied')
+          __DH_PY_UPDATE_TICK__
+          python3 /tmp/rsl_update_tick_fix.py
+
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
           rustup toolchain install stable --profile minimal
