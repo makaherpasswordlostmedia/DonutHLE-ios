@@ -7468,6 +7468,273 @@ jobs:
           __DH_PY_PERF__
           python3 /tmp/perf_hot_fix.py
 
+      - name: Fix per-frame draw-thread churn (MediaPlayer/Canvas leak) + frame watchdog that logs where a hang is
+        run: |
+          set -e
+          cat > /tmp/frame_fix.py <<'__DH_PY_FRAME__'
+          # Armored Strike (donuthle_6.log): the emulator's cooperative threads re-enter Thread.run() from the top on EVERY frame
+          # (a slice cannot be suspended), so the draw thread's prologue runs every frame: RSLThemeManager.d() ->
+          # MediaPlayer.create() x14 per frame (each one a new heap object + HashMap entry that is never freed; the runner log shows
+          # create/ca->a/ca->i/ca->l at exactly 14 calls per slice), and lockCanvas() allocated a new Canvas object per frame.
+          # There is no GC, so the heap grew by ~16 objects per frame for the whole session (~500/s on iPad 2 with 512 MB).
+          #  1. MediaPlayer.create(ctx, resId) returns the same player for the same resId (a real app keeps one per track)
+          #  2. SurfaceHolder.lockCanvas() reuses one Canvas object per holder
+          #  4. diagnostics: ALIVE heartbeat every 5 s (frames, worst frame, VM heap growth), SLOW FRAME dump (>250 ms: hot methods +
+          #     call trace), touch log
+          #  3. frame watchdog: if donuthle_render_frame() does not return for >3 s, a side thread writes the VM state (stack, last
+          #     calls, top natives) to donuthle.log every 5 s; if the runner stops calling it at all, that is logged too. A hang
+          #     inside one frame used to leave NO trace in the log (heartbeats come from the runner thread that is stuck).
+          import sys
+
+          def patch(p, edits, marker):
+              s = open(p).read()
+              if marker in s:
+                  print(p, 'already patched'); return
+              for a, b in edits:
+                  if s.count(a) != 1:
+                      sys.exit('anchor missing or ambiguous (%d) in %s: %r' % (s.count(a), p, a[:80]))
+                  s = s.replace(a, b, 1)
+              open(p, 'w').write(s)
+              print(p, 'patched')
+
+          patch('src/framework.rs', [
+           ('''pub struct MediaPlayerState {
+              pub prepared: bool,
+          ''', '''pub struct MediaPlayerState {
+              pub resource: i32, // DH_MEDIA_REUSE
+              pub prepared: bool,
+          '''),
+          ], 'DH_MEDIA_REUSE')
+
+          patch('src/vm.rs', [
+           ('''        if class_name == "Landroid/media/MediaPlayer;" {
+                      let player = object_arg(args, 0).unwrap_or(0);
+          ''', '''        if class_name == "Landroid/media/MediaPlayer;" && method_name == "create" {
+                      // DH_MEDIA_REUSE: MediaPlayer.create(Context, int resId) is static (args[0] is the Context, not a player).
+                      // Same resId -> same player, so the per-frame draw-thread prologue does not leak 14 players per frame.
+                      let resource = args
+                          .iter()
+                          .skip(1)
+                          .find_map(|value| match value {
+                              Value::Int(value) => Some(*value),
+                              _ => None,
+                          })
+                          .unwrap_or(0);
+                      if resource != 0 {
+                          let existing = self
+                              .framework
+                              .media_players
+                              .iter()
+                              .find(|(_, state)| state.resource == resource)
+                              .map(|(id, _)| *id);
+                          if let Some(id) = existing {
+                              if let Some(state) = self.framework.media_players.get_mut(&id) {
+                                  state.playing = false;
+                                  state.position_ms = 0;
+                              }
+                              return Ok(Value::Object(id));
+                          }
+                      }
+                      let id = self.alloc_instance("Landroid/media/MediaPlayer;");
+                      self.framework.media_players.insert(
+                          id,
+                          crate::framework::MediaPlayerState {
+                              prepared: true,
+                              resource,
+                              ..Default::default()
+                          },
+                      );
+                      return Ok(Value::Object(id));
+                  }
+                  if class_name == "Landroid/media/MediaPlayer;" {
+                      let player = object_arg(args, 0).unwrap_or(0);
+          '''),
+           ('''                    self.canvas_state = CanvasState::default();
+                              return Ok(Value::Object(self.alloc_instance("Landroid/graphics/Canvas;")));
+          ''', '''                    self.canvas_state = CanvasState::default();
+                              // DH_CANVAS_REUSE: one Canvas object per holder (a new one per frame was never freed)
+                              let holder = object_arg(args, 0)?;
+                              let canvas = match self.object_field_object(holder, "canvas") {
+                                  Some(canvas) => canvas,
+                                  None => {
+                                      let canvas = self.alloc_instance("Landroid/graphics/Canvas;");
+                                      self.set_object_field(holder, "canvas", Value::Object(canvas));
+                                      canvas
+                                  }
+                              };
+                              return Ok(Value::Object(canvas));
+          '''),
+          ], 'DH_MEDIA_REUSE')
+
+          patch('src/dhlog.rs', [
+           ('''pub fn recent_calls(limit: usize) -> String {
+              recent_methods(limit)
+          }
+          ''', '''pub fn recent_calls(limit: usize) -> String {
+              recent_methods(limit)
+          }
+
+          // DH_FRAME_WATCHDOG
+          static WD_FRAME_T0: AtomicU64 = AtomicU64::new(0); // start of the running frame (0 = not inside render_frame)
+          static WD_LAST_END: AtomicU64 = AtomicU64::new(0); // when the last frame returned (0 = none yet)
+          static WD_ONCE: std::sync::Once = std::sync::Once::new();
+          static WD_FRAMES: AtomicU64 = AtomicU64::new(0);
+          static WD_TOTAL: AtomicU64 = AtomicU64::new(0);
+          static WD_LAST_MS: AtomicU64 = AtomicU64::new(0);
+          static WD_MAX_MS: AtomicU64 = AtomicU64::new(0);
+          static WD_HEAP: AtomicUsize = AtomicUsize::new(0);
+          static WD_SLOW: AtomicU64 = AtomicU64::new(0);
+          static WD_TOUCHES: AtomicU64 = AtomicU64::new(0);
+
+          fn wd_ms() -> u64 {
+              static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+              T0.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+          }
+
+          /// Call right before a frame is rendered. Starts the watchdog thread on first use.
+          pub fn frame_begin() {
+              WD_FRAME_T0.store(wd_ms(), Ordering::Relaxed);
+              WD_ONCE.call_once(|| {
+                  let _ = std::thread::Builder::new()
+                      .name("donuthle-watchdog".to_owned())
+                      .stack_size(256 * 1024)
+                      .spawn(|| {
+                          let mut seen_t0 = 0u64;
+                          let mut reported_at = 0u64;
+                          let mut idle_reported_for = 0u64;
+                          let mut ticks = 0u64;
+                          let mut last_heap = 0usize;
+                          loop {
+                              std::thread::sleep(std::time::Duration::from_millis(1000));
+                              let now = wd_ms();
+                              ticks += 1;
+                              if ticks % 5 == 0 && (ticks <= 120 || ticks % 30 == 0) {
+                                  let heap = WD_HEAP.load(Ordering::Relaxed);
+                                  write_line(
+                                      &format!(
+                                          "ALIVE t={}s: {} frames in the last 5 s, last frame {} ms, worst {} ms, in render_frame now: {}, vm heap objects {heap} (+{} since the previous beat)",
+                                          now / 1000,
+                                          WD_FRAMES.swap(0, Ordering::Relaxed),
+                                          WD_LAST_MS.load(Ordering::Relaxed),
+                                          WD_MAX_MS.swap(0, Ordering::Relaxed),
+                                          WD_FRAME_T0.load(Ordering::Relaxed) != 0,
+                                          heap.saturating_sub(last_heap)
+                                      ),
+                                      true,
+                                  );
+                                  last_heap = heap;
+                              }
+                              let t0 = WD_FRAME_T0.load(Ordering::Relaxed);
+                              if t0 != 0 {
+                                  if t0 != seen_t0 {
+                                      seen_t0 = t0;
+                                      reported_at = 0;
+                                  }
+                                  let stuck = now.saturating_sub(t0);
+                                  if stuck >= 3000 && now.saturating_sub(reported_at) >= 5000 {
+                                      reported_at = now;
+                                      write_line(
+                                          &format!(
+                                              "WATCHDOG: donuthle_render_frame has not returned for {stuck} ms - the VM is stuck inside one frame (the picture and touches are frozen)\\n{}\\n  recent calls: {}",
+                                              full_status(),
+                                              recent_methods(24)
+                                          ),
+                                          true,
+                                      );
+                                  }
+                              } else {
+                                  let last_end = WD_LAST_END.load(Ordering::Relaxed);
+                                  let idle = now.saturating_sub(last_end);
+                                  if last_end != 0 && idle >= 5000 && idle_reported_for != last_end {
+                                      idle_reported_for = last_end;
+                                      write_line(
+                                          &format!(
+                                              "WATCHDOG: no frame has been rendered for {idle} ms and render_frame is NOT running - the runner thread is blocked outside the core (GPU presenter backlog, main-thread stall or backgrounded app)"
+                                          ),
+                                          true,
+                                      );
+                                  }
+                              }
+                          }
+                      });
+              });
+          }
+
+          /// Call right after a frame was rendered (`heap` = number of live VM heap objects; there is no GC, so it only grows).
+          pub fn frame_end(heap: usize) {
+              let now = wd_ms();
+              let t0 = WD_FRAME_T0.swap(0, Ordering::Relaxed);
+              let spent = if t0 != 0 { now.saturating_sub(t0) } else { 0 };
+              WD_LAST_END.store(now, Ordering::Relaxed);
+              WD_FRAMES.fetch_add(1, Ordering::Relaxed);
+              WD_TOTAL.fetch_add(1, Ordering::Relaxed);
+              WD_LAST_MS.store(spent, Ordering::Relaxed);
+              WD_MAX_MS.fetch_max(spent, Ordering::Relaxed);
+              WD_HEAP.store(heap, Ordering::Relaxed);
+              if spent >= 250 {
+                  let n = WD_SLOW.fetch_add(1, Ordering::Relaxed) + 1;
+                  if n <= 30 || n.is_power_of_two() {
+                      write_line(
+                          &format!(
+                              "SLOW FRAME #{} (x{n} slow so far): {spent} ms, vm heap objects {heap}\n  hot methods in this frame: {}\n  call trace (oldest > newest): {}",
+                              WD_TOTAL.load(Ordering::Relaxed),
+                              hot_take(12),
+                              call_trace(40)
+                          ),
+                          true,
+                      );
+                  }
+              }
+          }
+
+          /// Logs the first touches (and every 100th) so it is visible whether input reaches the game and what it returned.
+          pub fn note_touch(action: i32, x: f32, y: f32, ok: bool) {
+              let n = WD_TOUCHES.fetch_add(1, Ordering::Relaxed) + 1;
+              if n <= 40 || n % 100 == 0 {
+                  write_line(
+                      &format!(
+                          "touch #{n}: action={action} x={x:.0} y={y:.0} -> {} (frame {})",
+                          if ok { "handled by the VM" } else { "VM ERROR" },
+                          WD_TOTAL.load(Ordering::Relaxed)
+                      ),
+                      true,
+                  );
+              }
+          }
+          '''),
+          ], 'DH_FRAME_WATCHDOG')
+
+          patch('src/lib.rs', [
+           ('''    match session.render_current_frame() {
+                  Ok((commands, _)) => commands as u32,
+          ''', '''    crate::dhlog::frame_begin(); // DH_FRAME_WATCHDOG
+              let rendered = session.render_current_frame();
+              crate::dhlog::frame_end(session.vm.heap_len());
+              match rendered {
+                  Ok((commands, _)) => commands as u32,
+          '''),
+          ], 'DH_FRAME_WATCHDOG')
+
+          patch('src/lib.rs', [
+           ('''    match session.vm.dispatch_touch(session.listener, action, x, y) {
+          ''', '''    let touch_result = session.vm.dispatch_touch(session.listener, action, x, y);
+              crate::dhlog::note_touch(action, x, y, touch_result.is_ok()); // DH_TOUCH_LOG
+              match touch_result {
+          '''),
+          ], 'DH_TOUCH_LOG')
+
+          patch('src/vm.rs', [
+           ('''    pub fn find_instance_by_class(&self, class_name: &str) -> Option<ObjectId> {
+          ''', '''    pub fn heap_len(&self) -> usize {
+                  self.heap.len() // DH_HEAP_LEN
+              }
+
+              pub fn find_instance_by_class(&self, class_name: &str) -> Option<ObjectId> {
+          '''),
+          ], 'DH_HEAP_LEN')
+          __DH_PY_FRAME__
+          python3 /tmp/frame_fix.py
+
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
           rustup toolchain install stable --profile minimal
