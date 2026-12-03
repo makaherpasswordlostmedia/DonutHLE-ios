@@ -5088,6 +5088,59 @@ jobs:
           __DH_PYMOTION__
           python3 /tmp/motion_fix.py
 
+      - name: Route touches to the real view (not the renderer) and expose them to libgdx Input
+        run: |
+          set -e
+          cat > /tmp/touch_target_fix.py <<'__DH_PYTARGET__'
+          # donuthle_touch() passes session.listener, which is the *renderer* (onDrawFrame/onDraw) or the gdx listener, never
+          # the view that owns onTouchEvent / setOnTouchListener. Result: every tap hit "no handler" and returned 0.
+          # Now the target is resolved here: a view with a registered OnTouchListener, else any heap object whose class defines
+          # onTouchEvent / dispatchTouchEvent. Also libgdx Input.isTouched/getX/getY.
+          import sys
+          p = 'src/vm.rs'
+          s = open(p).read()
+          if 'dh_touch_target' in s:
+              print('touch target fix already patched'); sys.exit(0)
+          a = '        let listener = self.view_touch_listeners.get(&view).copied();\n'
+          if s.count(a) != 1:
+              sys.exit('anchor missing or ambiguous (%d): dispatch_touch' % s.count(a))
+          b = (
+              '        // dh_touch_target\n'
+              '        self.static_fields.insert("dh_touch_down".to_owned(), Value::Int(if action == 0 || action == 2 { 1 } else { 0 }));\n'
+              '        self.static_fields.insert("dh_touch_x".to_owned(), Value::Int(x as i32));\n'
+              '        self.static_fields.insert("dh_touch_y".to_owned(), Value::Int(y as i32));\n'
+              '        let view = {\n'
+              '            let mut target = None;\n'
+              '            let mut keys: Vec<ObjectId> = self.view_touch_listeners.keys().copied().collect();\n'
+              '            keys.sort();\n'
+              '            if let Some(first) = keys.first() {\n'
+              '                target = Some(*first);\n'
+              '            }\n'
+              '            if target.is_none() {\n'
+              '                for id in 0..self.heap.len() as ObjectId {\n'
+              '                    if ["onTouchEvent", "dispatchTouchEvent"].iter().any(|n| self.has_instance_method(id, n)) {\n'
+              '                        target = Some(id);\n'
+              '                        break;\n'
+              '                    }\n'
+              '                }\n'
+              '            }\n'
+              '            target.unwrap_or(view)\n'
+              '        };\n'
+          ) + a
+          s = s.replace(a, b, 1)
+          g = '            ("Lcom/badlogic/gdx/Input;", "isTouched") => FrameworkResult::Bool(false),\n'
+          if s.count(g) == 1:
+              s = s.replace(g,
+                  '            ("Lcom/badlogic/gdx/Input;", "isTouched") => FrameworkResult::Bool(matches!(self.static_fields.get("dh_touch_down"), Some(Value::Int(1)))),\n'
+                  '            ("Lcom/badlogic/gdx/Input;", "getX") => FrameworkResult::Int(match self.static_fields.get("dh_touch_x") { Some(Value::Int(v)) => *v, _ => 0 }),\n'
+                  '            ("Lcom/badlogic/gdx/Input;", "getY") => FrameworkResult::Int(match self.static_fields.get("dh_touch_y") { Some(Value::Int(v)) => *v, _ => 0 }),\n', 1)
+          else:
+              print('gdx isTouched anchor not found; skipped')
+          open(p, 'w').write(s)
+          print('touch target fix patched')
+          __DH_PYTARGET__
+          python3 /tmp/touch_target_fix.py
+
       - name: Cooperative threads, SurfaceHolder callbacks and activity lifecycle (starts the game's draw thread)
         run: |
           set -e
