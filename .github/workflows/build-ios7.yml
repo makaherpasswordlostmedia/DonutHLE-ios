@@ -7940,8 +7940,78 @@ jobs:
           s = s.rstrip('\n') + '\n' + tail
           open(p, 'w').write(s)
           print('drawText patched')
+          # Solid quads (drawRect / drawColor / text) were drawn with whatever texture the last drawBitmap left bound and
+          # enabled (upload_texture leaves the new texture bound, draw_textured_region restores "previous" = that texture), so
+          # they sampled the last bitmap instead of a plain colour and text came out invisible. Make draw_quad_pixels untextured.
+          g = open('src/gles.rs').read()
+          old_q = """    pub fn draw_quad_pixels(&mut self, x: f32, y: f32, width: f32, height: f32, color: Rgba8) {
+                  self.draw_pixel_quad(x, y, width, height, 0.0, 0.0, 1.0, 1.0, color);
+              }
+          """
+          new_q = """    pub fn draw_quad_pixels(&mut self, x: f32, y: f32, width: f32, height: f32, color: Rgba8) {
+                  let previous = self.bound_texture;
+                  let was_on = self.enabled.get(&TEXTURE_2D).copied().unwrap_or(false);
+                  self.bind_texture(TEXTURE_2D, 0);
+                  self.disable(TEXTURE_2D);
+                  self.draw_pixel_quad(x, y, width, height, 0.0, 0.0, 1.0, 1.0, color);
+                  self.bind_texture(TEXTURE_2D, previous);
+                  if was_on {
+                      self.enable(TEXTURE_2D);
+                  }
+              }
+          """
+          if g.count(old_q) != 1:
+              sys.exit('anchor problem (draw_quad_pixels): %d' % g.count(old_q))
+          open('src/gles.rs', 'w').write(g.replace(old_q, new_q, 1))
           __DH_PY_TEXT__
           python3 /tmp/text_fix.py
+
+      - name: Give draw-thread slices a bigger instruction budget (slices were cut off by the 1M cap every frame)
+        run: |
+          set -e
+          cat > /tmp/slice_fix.py <<'__DH_PY_SLICE__'
+          # Draw-thread slices: every slice in donuthle_8.log ends by the 1M-instruction cap ("steps this slice 1000002", no yield point
+          # reached). Threads cannot be suspended here, so run() is re-entered from the top each frame and the cap cuts it off part-way
+          # through the same prologue/frame every time: the picture is the same half-drawn frame forever (and the text drawn late in the
+          # frame never shows). Give draw-thread slices their own, larger budget so a slice can reach unlockCanvasAndPost (which yields).
+          import sys
+          p = 'src/vm.rs'
+          s = open(p).read()
+          if 'THREAD_SLICE_LIMIT' in s:
+              print('slice limit already patched'); sys.exit(0)
+
+          def sub(old, new, count, what):
+              global s
+              if s.count(old) != count:
+                  sys.exit('anchor problem (%s): expected %d, found %d' % (what, count, s.count(old)))
+              s = s.replace(old, new)
+
+          sub('const FRAME_STEP_LIMIT: usize = 1_000_000;',
+              'const FRAME_STEP_LIMIT: usize = 1_000_000;\n'
+              '/// Instruction budget of one draw-thread slice (frames of the main thread keep FRAME_STEP_LIMIT).\n'
+              'const THREAD_SLICE_LIMIT: usize = 6_000_000;', 1, 'const')
+          sub('                if self.frame_steps > self.config.max_steps.max(FRAME_STEP_LIMIT) {\n                    if !self.in_thread_slice {',
+              '                let step_limit = if self.in_thread_slice {\n'
+              '                    THREAD_SLICE_LIMIT\n'
+              '                } else {\n'
+              '                    self.config.max_steps.max(FRAME_STEP_LIMIT)\n'
+              '                };\n'
+              '                if self.frame_steps > step_limit {\n'
+              '                    if !self.in_thread_slice {', 1, 'step loop')
+          sub('Some(Ok(_)) if self.frame_steps > self.config.max_steps.max(FRAME_STEP_LIMIT)',
+              'Some(Ok(_)) if self.frame_steps > THREAD_SLICE_LIMIT', 2, 'slice end checks')
+          sub('self.frame_steps = self.config.max_steps.max(FRAME_STEP_LIMIT) + 1;',
+              'self.frame_steps = THREAD_SLICE_LIMIT + 1;', 2, 'forced yields')
+          sub('                    if self.in_thread_slice {\n                        self.frame_steps = THREAD_SLICE_LIMIT + 1;\n                    }\n                    return Ok(Value::Void);',
+              '                    if self.in_thread_slice {\n'
+              '                        crate::dhlog::note_yield("SurfaceHolder->unlockCanvasAndPost", self.call_depth);\n'
+              '                        self.frame_steps = THREAD_SLICE_LIMIT + 1;\n'
+              '                    }\n'
+              '                    return Ok(Value::Void);', 1, 'unlock note')
+          open(p, 'w').write(s)
+          print('slice limit patched')
+          __DH_PY_SLICE__
+          python3 /tmp/slice_fix.py
 
       - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
         run: |
