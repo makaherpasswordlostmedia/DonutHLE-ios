@@ -312,6 +312,10 @@ jobs:
           - (void)touchAction:(int)action x:(float)x y:(float)y {
               DHTouch t = { action, x, y };
               @synchronized (_touches) {
+                  if (action == 2 && _touches.count) { // coalesce consecutive MOVEs: only the latest position matters
+                      DHTouch last; [_touches.lastObject getValue:&last];
+                      if (last.action == 2) [_touches removeLastObject];
+                  }
                   if (_touches.count < 256) [_touches addObject:[NSValue valueWithBytes:&t objCType:@encode(DHTouch)]];
               }
           }
@@ -883,10 +887,25 @@ jobs:
               y = MAX(0.f, MIN(y, (float)_fh - 1.f));
               self.touchHandler(action, x, y);
           }
-          - (void)touchesBegan:(NSSet *)ts withEvent:(UIEvent *)e { [self send:ts.anyObject action:0]; }
-          - (void)touchesMoved:(NSSet *)ts withEvent:(UIEvent *)e { [self send:ts.anyObject action:2]; }
-          - (void)touchesEnded:(NSSet *)ts withEvent:(UIEvent *)e { [self send:ts.anyObject action:1]; }
-          - (void)touchesCancelled:(NSSet *)ts withEvent:(UIEvent *)e { [self send:ts.anyObject action:3]; }
+          // One finger drives the game (Android 1.x single-pointer MotionEvents). Track it explicitly: anyObject could pick a
+          // different finger and produce a MOVE/UP for a touch that never had a DOWN.
+          static __weak UITouch *dhActiveTouch;
+          - (void)touchesBegan:(NSSet *)ts withEvent:(UIEvent *)e {
+              if (dhActiveTouch) return;
+              UITouch *t = ts.anyObject; if (!t) return;
+              dhActiveTouch = t; [self send:t action:0];
+          }
+          - (void)touchesMoved:(NSSet *)ts withEvent:(UIEvent *)e {
+              if (dhActiveTouch && [ts containsObject:dhActiveTouch]) [self send:dhActiveTouch action:2];
+          }
+          - (void)touchesEnded:(NSSet *)ts withEvent:(UIEvent *)e {
+              UITouch *t = dhActiveTouch;
+              if (t && [ts containsObject:t]) { dhActiveTouch = nil; [self send:t action:1]; }
+          }
+          - (void)touchesCancelled:(NSSet *)ts withEvent:(UIEvent *)e {
+              UITouch *t = dhActiveTouch;
+              if (t && [ts containsObject:t]) { dhActiveTouch = nil; [self send:t action:3]; }
+          }
           @end
           __DH_EOF__
           cat > ios/DHShims.c <<'__DH_EOF__'
@@ -5044,6 +5063,30 @@ jobs:
           print('input fix patched')
           __DH_PY24__
           python3 /tmp/input_fix.py
+
+      - name: MotionEvent getters (getRawX/getRawY/getPressure/getSize/getHistorySize)
+        run: |
+          set -e
+          cat > /tmp/motion_fix.py <<'__DH_PYMOTION__'
+          # MotionEvent.getRawX/getRawY and friends fell through to Value::Void (0), so games reading raw coordinates saw no touch.
+          import sys
+          p = 'src/vm.rs'
+          s = open(p).read()
+          if '"getRawX"' in s:
+              print('motion fix already patched'); sys.exit(0)
+          a = '                "getPointerCount" => Ok(Value::Int(1)),\n'
+          if s.count(a) != 1:
+              sys.exit('anchor missing or ambiguous (%d)' % s.count(a))
+          b = (
+              '                "getRawX" => Ok(Value::Float(self.object_field_float(receiver, "x").unwrap_or(0.0))),\n'
+              '                "getRawY" => Ok(Value::Float(self.object_field_float(receiver, "y").unwrap_or(0.0))),\n'
+              '                "getPressure" | "getSize" => Ok(Value::Float(1.0)),\n'
+              '                "getHistorySize" => Ok(Value::Int(0)),\n'
+          ) + a
+          open(p, 'w').write(s.replace(a, b, 1))
+          print('motion fix patched')
+          __DH_PYMOTION__
+          python3 /tmp/motion_fix.py
 
       - name: Cooperative threads, SurfaceHolder callbacks and activity lifecycle (starts the game's draw thread)
         run: |
