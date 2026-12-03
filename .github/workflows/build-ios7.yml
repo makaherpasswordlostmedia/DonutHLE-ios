@@ -8054,6 +8054,105 @@ jobs:
           __DH_PY_SRCRECT__
           python3 /tmp/srcrect_fix.py
 
+      - name: Fix Bitmap.createBitmap(src, x, y, w, h) - apply the crop (sub-images of sprite sheets were the whole sheet squeezed)
+        run: |
+          set -e
+          cat > /tmp/crop_fix.py <<'__DH_PY_CROP__'
+          # Bitmap.createBitmap(src, x, y, w, h) ignored x/y (the crop), so every sub-image of a sprite sheet was the WHOLE sheet squeezed into
+          # w x h. Remember the crop as UV fractions on the new bitmap and apply them (composed with the drawBitmap src rect) when drawing.
+          import sys
+          p = 'src/vm.rs'
+          s = open(p).read()
+          if 'uv_u0' in s:
+              print('crop fix already patched'); sys.exit(0)
+
+          def once(old, new, what):
+              global s
+              if s.count(old) != 1:
+                  sys.exit('anchor problem (%s): expected 1, found %d' % (what, s.count(old)))
+              s = s.replace(old, new, 1)
+
+          once('''            "region_height",
+                      "width",
+                      "height",
+                  ] {''', '''            "region_height",
+                      "uv_u0",
+                      "uv_v0",
+                      "uv_u1",
+                      "uv_v1",
+                      "width",
+                      "height",
+                  ] {''', 'copy fields')
+
+          once('''                    self.set_object_field(bitmap, "height", Value::Int(height.max(1)));
+                              Ok(Value::Object(bitmap))''', '''                    self.set_object_field(bitmap, "height", Value::Int(height.max(1)));
+                              if method_name == "createBitmap"
+                                  && args.len() >= 5
+                                  && matches!(args.get(3), Some(Value::Int(_)))
+                              {
+                                  let cx = int_arg(args, 1).unwrap_or(0) as f32;
+                                  let cy = int_arg(args, 2).unwrap_or(0) as f32;
+                                  let sw = source_width.max(1) as f32;
+                                  let sh = source_height.max(1) as f32;
+                                  let su0 = self.object_field_float(source, "uv_u0").unwrap_or(0.0);
+                                  let sv0 = self.object_field_float(source, "uv_v0").unwrap_or(0.0);
+                                  let su1 = self.object_field_float(source, "uv_u1").unwrap_or(1.0);
+                                  let sv1 = self.object_field_float(source, "uv_v1").unwrap_or(1.0);
+                                  let nu0 = su0 + (su1 - su0) * (cx / sw);
+                                  let nv0 = sv0 + (sv1 - sv0) * (cy / sh);
+                                  let nu1 = su0 + (su1 - su0) * ((cx + width as f32) / sw);
+                                  let nv1 = sv0 + (sv1 - sv0) * ((cy + height as f32) / sh);
+                                  self.set_object_field(bitmap, "uv_u0", Value::Float(nu0.clamp(0.0, 1.0)));
+                                  self.set_object_field(bitmap, "uv_v0", Value::Float(nv0.clamp(0.0, 1.0)));
+                                  self.set_object_field(bitmap, "uv_u1", Value::Float(nu1.clamp(0.0, 1.0)));
+                                  self.set_object_field(bitmap, "uv_v1", Value::Float(nv1.clamp(0.0, 1.0)));
+                              }
+                              Ok(Value::Object(bitmap))''', 'createBitmap crop')
+
+          once('''                            let (u0, v0, u1, v1) = match src_rect {
+                                          Some([l, t, r, b])
+                                              if r > l && b > t && image_width > 0 && image_height > 0 =>
+                                          {
+                                              (
+                                                  (l / image_width as f32).clamp(0.0, 1.0),
+                                                  (t / image_height as f32).clamp(0.0, 1.0),
+                                                  (r / image_width as f32).clamp(0.0, 1.0),
+                                                  (b / image_height as f32).clamp(0.0, 1.0),
+                                              )
+                                          }
+                                          _ => (0.0, 0.0, 1.0, 1.0),
+                                      };''', '''                            let bu0 = self.object_field_float(bitmap, "uv_u0").unwrap_or(0.0);
+                                      let bv0 = self.object_field_float(bitmap, "uv_v0").unwrap_or(0.0);
+                                      let bu1 = self.object_field_float(bitmap, "uv_u1").unwrap_or(1.0);
+                                      let bv1 = self.object_field_float(bitmap, "uv_v1").unwrap_or(1.0);
+                                      let bw = self
+                                          .object_field_int(bitmap, "width")
+                                          .filter(|v| *v > 0)
+                                          .unwrap_or(image_width as i32) as f32;
+                                      let bh = self
+                                          .object_field_int(bitmap, "height")
+                                          .filter(|v| *v > 0)
+                                          .unwrap_or(image_height as i32) as f32;
+                                      let (fu0, fv0, fu1, fv1) = match src_rect {
+                                          Some([l, t, r, b]) if r > l && b > t => (
+                                              (l / bw).clamp(0.0, 1.0),
+                                              (t / bh).clamp(0.0, 1.0),
+                                              (r / bw).clamp(0.0, 1.0),
+                                              (b / bh).clamp(0.0, 1.0),
+                                          ),
+                                          _ => (0.0, 0.0, 1.0, 1.0),
+                                      };
+                                      let u0 = bu0 + (bu1 - bu0) * fu0;
+                                      let v0 = bv0 + (bv1 - bv0) * fv0;
+                                      let u1 = bu0 + (bu1 - bu0) * fu1;
+                                      let v1 = bv0 + (bv1 - bv0) * fv1;''', 'uv block')
+          once('dst_size.map_or(image_width as f32, |size| size.0) * state.scale_x,\n                                dst_size.map_or(image_height as f32, |size| size.1) * state.scale_y,\n                                texture,\n                                u0,',
+               'dst_size.map_or(bw, |size| size.0) * state.scale_x,\n                                dst_size.map_or(bh, |size| size.1) * state.scale_y,\n                                texture,\n                                u0,', 'dst default size')
+          open(p, 'w').write(s)
+          print('crop fix patched')
+          __DH_PY_CROP__
+          python3 /tmp/crop_fix.py
+
       - name: Give draw-thread slices a bigger instruction budget (slices were cut off by the 1M cap every frame)
         run: |
           set -e
