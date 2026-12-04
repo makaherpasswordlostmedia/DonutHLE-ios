@@ -3103,6 +3103,135 @@ jobs:
       __DH_PY_TOWER__
       python3 /tmp/tower_fix.py
 
+   - name: Tower Raiders boot hardening (non-fatal onCreate failure, hand-built GameView, real error in the Launch failed dialog)
+     run: |
+      set -e
+      cat > /tmp/tower_fix2.py <<'__DH_PY_TOWER2__'
+      # Tower Raiders boot hardening.
+      # Before: boot_surface_game() swallowed every failure and returned None, so the user only ever saw the generic
+      # "application has no ApplicationListener, TinySantaView or drawable view" dialog, whatever really went wrong
+      # (TowerGame.onCreate hitting an unimplemented API, GameView never created, ...).
+      # Now: (1) a failing TowerGame.onCreate is no longer fatal - the activity lifecycle still runs and the GameView that
+      # findViewById already created is used; (2) if there is still no GameView it is constructed by hand;
+      # (3) the real reason is appended to the "Launch failed" dialog and written to donuthle.log.
+      import sys
+
+      def rep(s, old, new, what):
+          n = s.count(old)
+          if n != 1:
+              sys.exit("anchor missing or ambiguous (%d): %s" % (n, what))
+          return s.replace(old, new, 1)
+
+      p = "src/runtime.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_TOWER_BOOT2" in s:
+          print("tower boot2 already patched")
+          sys.exit(0)
+
+      s = rep(s,
+      """                    .or_else(|| boot_surface_game(&mut vm, &plan.dex))
+                          .ok_or_else(|| {
+                              anyhow::anyhow!(
+                                  "application has no ApplicationListener, TinySantaView or drawable view (onDraw/onDrawFrame/render)"
+                              )
+                          })?""",
+      """                    .or_else(|| match boot_surface_game(&mut vm, &plan.dex) {
+                              Ok(view) => Some(view),
+                              Err(reason) => {
+                                  surface_reason = reason; // DH_TOWER_BOOT2
+                                  None
+                              }
+                          })
+                          .ok_or_else(|| {
+                              anyhow::anyhow!(
+                                  "application has no ApplicationListener, TinySantaView or drawable view (onDraw/onDrawFrame/render){}",
+                                  if surface_reason.is_empty() {
+                                      String::new()
+                                  } else {
+                                      format!(" | {}", crate::dhlog::one_line(&surface_reason, 220))
+                                  }
+                              )
+                          })?""",
+      "boot error site")
+
+      s = rep(s,
+      """            } else {
+                      if vm
+                          .find_instance_by_class("Lde/nurogames/android/tinysanta/views/TinySantaView;")
+                          .is_none()
+                      {""",
+      """            } else {
+                      let mut surface_reason = String::new(); // DH_TOWER_BOOT2
+                      if vm
+                          .find_instance_by_class("Lde/nurogames/android/tinysanta/views/TinySantaView;")
+                          .is_none()
+                      {""",
+      "surface_reason decl")
+
+      i = s.index("fn boot_surface_game(")
+      head = s[:i]
+      # keep the doc comment that precedes the function
+      s = head + '''fn boot_surface_game(vm: &mut Vm<'static>, dex: &DexFile) -> Result<ObjectId, String> {
+          const GAME: &str = "Lcom/gianormousgames/towerraidersgold/Game/TowerGame;";
+          const VIEW: &str = "Lcom/gianormousgames/towerraidersgold/Game/GameView;";
+          let find = |class: &str, name: &str| {
+              dex.methods
+                  .iter()
+                  .position(|method| method.class_name == class && method.name == name)
+          };
+          let on_create = find(GAME, "onCreate").ok_or_else(|| "TowerGame.onCreate is not in this dex".to_owned())?;
+          crate::dhlog::phase("boot: launcher has nothing drawable, starting in-game activity TowerGame");
+          let activity = vm.alloc_instance(GAME);
+          let mut note = String::new();
+          if let Some(init) = find(GAME, "<init>") {
+              if let Err(error) = vm.run_method(init, vec![VmValue::Object(activity)]) {
+                  crate::dhlog::app_log("e", &format!("TowerGame.<init> failed: {error}"));
+                  note = format!("TowerGame.<init> failed: {error}");
+              }
+          }
+          // DH_TOWER_BOOT2: a failing onCreate is not fatal. findViewById(gameview) usually ran before the failure, so the
+          // GameView exists and can still be driven; the failure is only reported.
+          if let Err(error) = vm.run_method(on_create, vec![VmValue::Object(activity), VmValue::Null]) {
+              note = format!("TowerGame.onCreate failed: {error}");
+              crate::dhlog::app_log("e", &note);
+              crate::dhlog::set_cause(note.clone());
+          }
+          let width = vm.framework.gles.framebuffer().width().max(1) as i32;
+          let height = vm.framework.gles.framebuffer().height().max(1) as i32;
+          vm.framework.surface_size = (width, height);
+          vm.run_activity_lifecycle(activity, width, height);
+          if let Some(view) = vm.find_instance_by_class(VIEW) {
+              return Ok(view);
+          }
+          // Still no GameView: build it by hand (GameView(Context, AttributeSet) registers itself as SurfaceHolder callback
+          // and creates its draw thread), then deliver surfaceCreated/surfaceChanged to it.
+          crate::dhlog::phase("boot: GameView missing after onCreate, constructing it by hand");
+          if let Some(ctor) = find(VIEW, "<init>") {
+              let view = vm.alloc_instance(VIEW);
+              match vm.run_method(
+                  ctor,
+                  vec![VmValue::Object(view), VmValue::Object(activity), VmValue::Null],
+              ) {
+                  Ok(_) => {
+                      vm.run_activity_lifecycle(activity, width, height);
+                      return Ok(view);
+                  }
+                  Err(error) => {
+                      crate::dhlog::app_log("e", &format!("GameView.<init> failed: {error}"));
+                      note = format!("{note}; GameView.<init> failed: {error}");
+                  }
+              }
+          } else {
+              note = format!("{note}; GameView.<init> is not in this dex");
+          }
+          Err(if note.is_empty() { "GameView was never created".to_owned() } else { note })
+      }
+      '''
+      open(p, "w", encoding="utf-8").write(s)
+      print("tower boot2 patched")
+      __DH_PY_TOWER2__
+      python3 /tmp/tower_fix2.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
