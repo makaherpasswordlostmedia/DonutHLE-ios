@@ -2840,6 +2840,75 @@ jobs:
       __DH_PY_RANDOM__
       python3 /tmp/random_fix.py
 
+   - name: Touch handler step budget (a touch handler that never returns froze the whole game for minutes with no log; now aborted after 2M steps with a TOUCH-HANG stack line)
+     run: |
+      set -e
+      cat > /tmp/touch_budget_fix.py <<'__DH_PY_TOUCHB__'
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "TOUCH_STEP_LIMIT" in s:
+          print("touch budget fix already applied")
+          raise SystemExit(0)
+
+      def rep(old, new):
+          global s
+          assert s.count(old) == 1, (s.count(old), old[:70])
+          s = s.replace(old, new)
+
+      rep("const LAUNCH_STEP_LIMIT: usize = 300_000_000;\n",
+          "const LAUNCH_STEP_LIMIT: usize = 300_000_000;\n"
+          "/// A touch handler runs outside any frame/slice: it used to get the 300M launch budget (minutes of frozen\n"
+          "/// picture at ~1.4M steps/s with no diagnostics). Real handlers finish in a few thousand steps.\n"
+          "const TOUCH_STEP_LIMIT: usize = 2_000_000;\n")
+      rep("    slice_limit: usize, // DH_LOAD_FIX",
+          "    call_step_limit: usize,\n    slice_limit: usize, // DH_LOAD_FIX")
+      rep("            slice_limit: THREAD_SLICE_LIMIT,\n            slice_events: 0,",
+          "            call_step_limit: LAUNCH_STEP_LIMIT,\n            slice_limit: THREAD_SLICE_LIMIT,\n            slice_events: 0,")
+      rep("self.call_steps > self.config.max_steps.max(LAUNCH_STEP_LIMIT)",
+          "self.call_steps > self.config.max_steps.max(self.call_step_limit)")
+      rep("""    pub fn dispatch_touch(
+              &mut self,
+              view: ObjectId,
+              action: i32,
+              x: f32,
+              y: f32,
+          ) -> Result<Value, VmError> {
+              // dh_touch_target""",
+      """    pub fn dispatch_touch(
+              &mut self,
+              view: ObjectId,
+              action: i32,
+              x: f32,
+              y: f32,
+          ) -> Result<Value, VmError> {
+              let previous_limit = self.call_step_limit;
+              self.call_step_limit = TOUCH_STEP_LIMIT;
+              let result = self.dispatch_touch_inner(view, action, x, y);
+              self.call_step_limit = previous_limit;
+              if let Err(error) = &result {
+                  if error.message.contains("instruction limit exceeded") {
+                      crate::dhlog::log(&format!(
+                          "TOUCH-HANG: the handler for action={action} at ({x:.0},{y:.0}) ran {TOUCH_STEP_LIMIT} steps without returning and was aborted so the game keeps running. Stack (outermost first): {}",
+                          crate::dhlog::last_error_context()
+                      ));
+                  }
+              }
+              result
+          }
+
+          fn dispatch_touch_inner(
+              &mut self,
+              view: ObjectId,
+              action: i32,
+              x: f32,
+              y: f32,
+          ) -> Result<Value, VmError> {
+              // dh_touch_target""")
+      open(p, "w", encoding="utf-8").write(s)
+      print("touch budget fix applied")
+      __DH_PY_TOUCHB__
+      python3 /tmp/touch_budget_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
