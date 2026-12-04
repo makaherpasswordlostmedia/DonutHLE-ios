@@ -2909,6 +2909,32 @@ jobs:
       __DH_PY_TOUCHB__
       python3 /tmp/touch_budget_fix.py
 
+   - name: Vibrator shim (Vibrator.vibrate was not implemented and killed the draw thread right after a unit was placed)
+     run: |
+      set -e
+      cat > /tmp/vibrator_fix.py <<'__DH_PY_VIBR__'
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if 'class_name == "Landroid/os/Vibrator;"' in s:
+          print("vibrator fix already applied")
+          raise SystemExit(0)
+      anchor = '        if class_name == "Landroid/os/Handler;" {'
+      assert s.count(anchor) == 1, s.count(anchor)
+      stub = '''        if class_name == "Landroid/os/Vibrator;" {
+                  // vibrate(long) / vibrate(long[], int) / cancel(): no motor to drive on iOS 7-9. Used to kill the
+                  // draw thread ("framework method Vibrator->vibrate is not implemented") right after a unit was placed.
+                  return Ok(match method_name {
+                      "hasVibrator" => Value::Int(0),
+                      _ => Value::Void,
+                  });
+              }
+      '''
+      s = s.replace(anchor, stub + anchor)
+      open(p, "w", encoding="utf-8").write(s)
+      print("vibrator fix applied")
+      __DH_PY_VIBR__
+      python3 /tmp/vibrator_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
