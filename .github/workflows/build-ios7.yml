@@ -2676,6 +2676,56 @@ jobs:
       __DH_PY_PERF_FIX__
       python3 /tmp/perf_fix.py
 
+   - name: Fix 'Play' returning to the main menu (Player Setup widgets keep state, Context.getString, StringBuilder.append(char), StringTokenizer, parseInt, TextUtils.ellipsize)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_PLAYERS__' | xz -d > /tmp/players_fix.py
+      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
+      __DH_PY_PLAYERS__
+      python3 /tmp/players_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
