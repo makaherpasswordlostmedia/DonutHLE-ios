@@ -3232,6 +3232,148 @@ jobs:
       __DH_PY_TOWER2__
       python3 /tmp/tower_fix2.py
 
+   - name: java.util.Stack/Queue/Deque support (fixes Queue.isEmpty not implemented in Tower Raiders draw thread)
+     run: |
+      set -e
+      cat > /tmp/queue_fix.py <<'__DH_PY_QUEUE__'
+      # java.util.Stack / Queue / Deque / ArrayDeque support (Tower Raiders: "Ljava/util/Queue;->isEmpty is not implemented").
+      # They are backed by HeapObject::Collection like ArrayList/LinkedList. Stack pushes/pops at the END, queues/deques at the FRONT.
+      import sys
+
+      def rep(s, old, new, what):
+          n = s.count(old)
+          if n != 1:
+              sys.exit("anchor missing or ambiguous (%d): %s" % (n, what))
+          return s.replace(old, new, 1)
+
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_QUEUE_STACK" in s:
+          print("queue/stack already patched")
+          sys.exit(0)
+
+      s = rep(s,
+      """                        "Ljava/util/ArrayList;" | "Ljava/util/LinkedList;"
+                          ) {
+                              self.alloc(HeapObject::Collection(Vec::new()))""",
+      """                        "Ljava/util/ArrayList;" | "Ljava/util/LinkedList;" | "Ljava/util/Stack;" | "Ljava/util/ArrayDeque;" // DH_QUEUE_STACK
+                          ) {
+                              self.alloc(HeapObject::Collection(Vec::new()))""",
+      "new-instance collections")
+
+      s = rep(s,
+      """                || class_name == "Ljava/util/Vector;"
+                      || class_name == "Ljava/lang/StringBuilder;")
+              {""",
+      """                || class_name == "Ljava/util/Vector;"
+                      || class_name == "Ljava/util/Stack;"
+                      || class_name == "Ljava/util/ArrayDeque;"
+                      || class_name == "Ljava/lang/StringBuilder;")
+              {""",
+      "init list 1")
+
+      s = rep(s,
+      """                || class_name == "Ljava/util/Hashtable;"
+                      || class_name == "Ljava/util/Vector;"
+                  {
+                      if let Some(Value::Object(receiver)) = args.first() {""",
+      """                || class_name == "Ljava/util/Hashtable;"
+                      || class_name == "Ljava/util/Vector;"
+                      || class_name == "Ljava/util/Stack;"
+                      || class_name == "Ljava/util/ArrayDeque;"
+                  {
+                      if let Some(Value::Object(receiver)) = args.first() {""",
+      "init list 2")
+
+      s = rep(s,
+      """            || class_name == "Ljava/util/Collection;"
+                  || class_name == "Ljava/util/Set;"
+                  || class_name == "Ljava/util/List;\"""",
+      """            || class_name == "Ljava/util/Collection;"
+                  || class_name == "Ljava/util/Stack;"
+                  || class_name == "Ljava/util/Queue;"
+                  || class_name == "Ljava/util/Deque;"
+                  || class_name == "Ljava/util/ArrayDeque;"
+                  || class_name == "Ljava/util/Set;"
+                  || class_name == "Ljava/util/List;\"""",
+      "dispatch classes")
+
+      s = rep(s,
+      """                _ => self.alloc(HeapObject::Collection(Vec::new())),
+                  };
+                  match method_name {
+                      "add" if args.len() >= 3 => {""",
+      """                _ => self.alloc(HeapObject::Collection(Vec::new())),
+                  };
+                  // DH_QUEUE_STACK: Stack works at the end of the list, Queue/Deque at the front.
+                  {
+                      let is_stack = class_name == "Ljava/util/Stack;";
+                      let item = args.get(1).cloned().unwrap_or(Value::Null);
+                      let first = |vm: &Self| match vm.heap_object(receiver) {
+                          Some(HeapObject::Collection(values)) => values.first().cloned().unwrap_or(Value::Null),
+                          _ => Value::Null,
+                      };
+                      let last = |vm: &Self| match vm.heap_object(receiver) {
+                          Some(HeapObject::Collection(values)) => values.last().cloned().unwrap_or(Value::Null),
+                          _ => Value::Null,
+                      };
+                      match method_name {
+                          "push" | "addFirst" | "offerFirst" => {
+                              if let Some(HeapObject::Collection(values)) = self.heap.get_mut(receiver as usize) {
+                                  if is_stack {
+                                      values.push(item.clone());
+                                  } else {
+                                      values.insert(0, item.clone());
+                                  }
+                              }
+                              return Ok(match method_name {
+                                  "push" => item,
+                                  "offerFirst" => Value::Int(1),
+                                  _ => Value::Void,
+                              });
+                          }
+                          "offer" | "offerLast" | "addLast" => {
+                              if let Some(HeapObject::Collection(values)) = self.heap.get_mut(receiver as usize) {
+                                  values.push(item);
+                              }
+                              return Ok(if method_name == "addLast" { Value::Void } else { Value::Int(1) });
+                          }
+                          "peek" if is_stack => return Ok(last(self)),
+                          "peek" | "peekFirst" | "element" | "getFirst" | "firstElement" => return Ok(first(self)),
+                          "peekLast" | "getLast" | "lastElement" => return Ok(last(self)),
+                          "empty" => {
+                              return Ok(Value::Int(match self.heap_object(receiver) {
+                                  Some(HeapObject::Collection(values)) => i32::from(values.is_empty()),
+                                  _ => 1,
+                              }))
+                          }
+                          "pop" if is_stack => {
+                              let popped = match self.heap.get_mut(receiver as usize) {
+                                  Some(HeapObject::Collection(values)) => values.pop(),
+                                  _ => None,
+                              };
+                              return Ok(popped.unwrap_or(Value::Null));
+                          }
+                          // Queue.remove() / Deque.remove(): no argument means "take the head".
+                          "remove" if args.len() == 1 => {
+                              let head = match self.heap.get_mut(receiver as usize) {
+                                  Some(HeapObject::Collection(values)) if !values.is_empty() => Some(values.remove(0)),
+                                  _ => None,
+                              };
+                              return Ok(head.unwrap_or(Value::Null));
+                          }
+                          _ => {}
+                      }
+                  }
+                  match method_name {
+                      "add" if args.len() >= 3 => {""",
+      "stack/queue methods")
+
+      open(p, "w", encoding="utf-8").write(s)
+      print("queue/stack patched")
+      __DH_PY_QUEUE__
+      python3 /tmp/queue_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
