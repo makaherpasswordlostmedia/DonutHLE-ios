@@ -4613,6 +4613,85 @@ jobs:
       __DH_PY_ASORT__
       python3 /tmp/arrays_sort_fix.py
 
+   - name: Fix java.lang.Object.hashCode/equals/toString (hashCode was not implemented - Replica Island ComponentPoolComparator.compare)
+     run: |
+      cat > /tmp/object_fix.py <<'__DH_PY_OBJ__'
+      # java.lang.Object.hashCode / equals / toString (identity semantics, JDK-exact hash for Strings)
+      # (fixes Replica Island: "framework method Ljava/lang/Object;->hashCode is not implemented" inside ComponentPoolComparator.compare)
+      import re, sys
+      p = 'src/vm.rs'
+      s = open(p).read()
+      if 'DH_OBJECT_BASICS' in s:
+          print('Object basics already patched'); sys.exit(0)
+      m = re.search(r'fn dispatch_framework\(\s*&mut self,\s*class_name: &str,\s*method_name: &str,\s*args: &\[Value\],\s*\) -> Result<Value, VmError> \{\n', s)
+      if not m:
+          sys.exit('anchor missing: dispatch_framework body')
+      block = '''        // DH_OBJECT_BASICS
+              if class_name == "Ljava/lang/Object;" && matches!(method_name, "hashCode" | "equals" | "toString") {
+                  let dh_text = match args.first() {
+                      Some(Value::String(text)) => Some(text.clone()),
+                      Some(Value::Object(id)) => match self.heap_object(*id) {
+                          Some(HeapObject::String(text)) => Some(text.clone()),
+                          _ => None,
+                      },
+                      _ => None,
+                  };
+                  match method_name {
+                      "hashCode" => {
+                          if let Some(text) = dh_text {
+                              let mut hash: i32 = 0;
+                              for unit in text.encode_utf16() {
+                                  hash = hash.wrapping_mul(31).wrapping_add(unit as i32);
+                              }
+                              return Ok(Value::Int(hash));
+                          }
+                          return Ok(Value::Int(match args.first() {
+                              Some(Value::Object(id)) => *id as i32,
+                              _ => 0,
+                          }));
+                      }
+                      "equals" => {
+                          let same = match (args.first(), args.get(1)) {
+                              (Some(Value::Object(a)), Some(Value::Object(b))) if a == b => true,
+                              (Some(left), Some(right)) if dh_text.is_some() => {
+                                  let other = match right {
+                                      Value::String(text) => Some(text.clone()),
+                                      Value::Object(id) => match self.heap_object(*id) {
+                                          Some(HeapObject::String(text)) => Some(text.clone()),
+                                          _ => None,
+                                      },
+                                      _ => None,
+                                  };
+                                  let _ = left;
+                                  other == dh_text
+                              }
+                              _ => false,
+                          };
+                          return Ok(Value::Int(same as i32));
+                      }
+                      _ => {
+                          if let Some(text) = dh_text {
+                              return Ok(Value::Object(self.alloc_string(text)));
+                          }
+                          let (cls, id) = match args.first() {
+                              Some(Value::Object(id)) => match self.heap_object(*id) {
+                                  Some(HeapObject::Instance { class_name, .. }) => (class_name.clone(), *id),
+                                  _ => ("Ljava/lang/Object;".to_string(), *id),
+                              },
+                              _ => ("Ljava/lang/Object;".to_string(), 0),
+                          };
+                          let name = cls.trim_start_matches('L').trim_end_matches(';').replace('/', ".");
+                          return Ok(Value::Object(self.alloc_string(format!("{}@{:x}", name, id))));
+                      }
+                  }
+              }
+      '''
+      s = s[:m.end()] + block + s[m.end():]
+      open(p, 'w').write(s)
+      print('patched Object basics')
+      __DH_PY_OBJ__
+      python3 /tmp/object_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
