@@ -4414,6 +4414,76 @@ jobs:
       __DH_PY_RXSPLIT__
       python3 /tmp/rxsplit_fix.py
 
+   - name: Fix java.lang.Enum (Enum.<init> stored nothing and ordinal() was not implemented - Replica Island black screen in GameObjectFactory.<init>)
+     run: |
+      cat > /tmp/enum_fix.py <<'__DH_PY_ENUM__'
+      # java.lang.Enum support: Enum.<init>(name, ordinal) stored on the instance + ordinal/name/toString/equals/hashCode/compareTo/getDeclaringClass
+      # (fixes Replica Island black screen: "framework method Ljava/lang/Enum;->ordinal is not implemented" in GameObjectFactory.<init>)
+      import re, sys
+      p = 'src/vm.rs'
+      s = open(p).read()
+      if '$enum_ordinal' in s:
+          print('Enum already patched'); sys.exit(0)
+      m = re.search(r'fn dispatch_framework\(\s*&mut self,\s*class_name: &str,\s*method_name: &str,\s*args: &\[Value\],\s*\) -> Result<Value, VmError> \{\n', s)
+      if not m:
+          sys.exit('anchor missing: dispatch_framework')
+      block = '''        if class_name == "Ljava/lang/Enum;" && method_name != "valueOf" {
+                  let receiver = object_arg(args, 0)?;
+                  match method_name {
+                      "<init>" => {
+                          if let Ok(enum_name) = self.string_arg(args, 1) {
+                              let name_id = self.alloc_string(enum_name);
+                              self.set_object_field(receiver, "$enum_name", Value::Object(name_id));
+                          }
+                          if let Ok(ordinal) = int_arg(args, 2) {
+                              self.set_object_field(receiver, "$enum_ordinal", Value::Int(ordinal));
+                          }
+                          return Ok(Value::Void);
+                      }
+                      "ordinal" => {
+                          return Ok(Value::Int(
+                              self.object_field_int(receiver, "$enum_ordinal").unwrap_or(0),
+                          ));
+                      }
+                      "name" | "toString" => {
+                          let enum_name = self.object_field_string(receiver, "$enum_name").unwrap_or_default();
+                          return Ok(Value::Object(self.alloc_string(enum_name)));
+                      }
+                      "hashCode" => return Ok(Value::Int(receiver as i32)),
+                      "equals" => {
+                          let same = matches!(args.get(1), Some(Value::Object(other)) if *other == receiver);
+                          return Ok(Value::Int(same as i32));
+                      }
+                      "compareTo" => {
+                          let left = self.object_field_int(receiver, "$enum_ordinal").unwrap_or(0);
+                          let right = match args.get(1) {
+                              Some(Value::Object(other)) => {
+                                  self.object_field_int(*other, "$enum_ordinal").unwrap_or(0)
+                              }
+                              _ => 0,
+                          };
+                          return Ok(Value::Int(left - right));
+                      }
+                      "getDeclaringClass" => {
+                          let cls = match self.heap_object(receiver) {
+                              Some(HeapObject::Instance { class_name, .. }) => Some(class_name.clone()),
+                              _ => None,
+                          };
+                          return Ok(match cls {
+                              Some(c) => Value::Object(self.alloc(HeapObject::Class(c))),
+                              None => Value::Null,
+                          });
+                      }
+                      _ => {}
+                  }
+              }
+      '''
+      s = s[:m.end()] + block + s[m.end():]
+      open(p, 'w').write(s)
+      print('patched Enum')
+      __DH_PY_ENUM__
+      python3 /tmp/enum_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
