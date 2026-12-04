@@ -4080,6 +4080,236 @@ jobs:
       __DH_PY_XMLARGC__
       python3 /tmp/xmlattr_fix.py
 
+   - name: String.split is a regex (fixes Margin.split("[,]") -> NumberFormatException in Tower Raiders LoadLayoutXML)
+     run: |
+      set -e
+      cat > /tmp/rxsplit_fix.py <<'__DH_PY_RXSPLIT__'
+      # The game splits layout attributes with a REGEX: Margin="0,0,70,23".split("[,]") (Loader.LoadLayoutXML).
+      # String.split was a literal split, so "[,]" never matched, the whole string went to Float.parseFloat and
+      # TowerGame.onCreate died with NumberFormatException. Add a small std-only regex splitter (classes, escapes, + * ?, '.').
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_REGEX_SPLIT" in s:
+          print("regex split already patched"); sys.exit(0)
+      old = """                        value
+                                  .split(&separator)
+                                  .map(|part| Value::Object(self.alloc_string(part.to_owned())))
+                                  .collect()"""
+      new = """                        dh_regex_split(&value, &separator) // DH_REGEX_SPLIT
+                                  .into_iter()
+                                  .map(|part| Value::Object(self.alloc_string(part)))
+                                  .collect()"""
+      if s.count(old) != 1:
+          sys.exit("anchor missing or ambiguous (%d): String.split" % s.count(old))
+      s = s.replace(old, new, 1)
+      s += r'''
+
+      // DH_REGEX_SPLIT: minimal java.util.regex subset for String.split (no groups/alternation/anchors).
+      #[derive(Clone)]
+      enum DhAtom {
+          Any,
+          Ch(char),
+          Set(Vec<(char, char)>, bool),
+      }
+
+      #[derive(Clone, Copy)]
+      enum DhQuant {
+          One,
+          Opt,
+          Star,
+          Plus,
+      }
+
+      fn dh_class_escape(c: char) -> Option<(Vec<(char, char)>, bool)> {
+          let space = vec![
+              (' ', ' '),
+              ('\t', '\t'),
+              ('\n', '\n'),
+              ('\r', '\r'),
+              ('\x0b', '\x0b'),
+              ('\x0c', '\x0c'),
+          ];
+          let digit = vec![('0', '9')];
+          let word = vec![('a', 'z'), ('A', 'Z'), ('0', '9'), ('_', '_')];
+          match c {
+              's' => Some((space, false)),
+              'S' => Some((space, true)),
+              'd' => Some((digit, false)),
+              'D' => Some((digit, true)),
+              'w' => Some((word, false)),
+              'W' => Some((word, true)),
+              _ => None,
+          }
+      }
+
+      fn dh_unescape(c: char) -> char {
+          match c {
+              'n' => '\n',
+              't' => '\t',
+              'r' => '\r',
+              other => other,
+          }
+      }
+
+      fn dh_parse_regex(pattern: &str) -> Option<Vec<(DhAtom, DhQuant)>> {
+          let chars: Vec<char> = pattern.chars().collect();
+          let mut i = 0usize;
+          let mut out: Vec<(DhAtom, DhQuant)> = Vec::new();
+          while i < chars.len() {
+              let atom = match chars[i] {
+                  '.' => {
+                      i += 1;
+                      DhAtom::Any
+                  }
+                  '\\' => {
+                      i += 1;
+                      let c = *chars.get(i)?;
+                      i += 1;
+                      match dh_class_escape(c) {
+                          Some((ranges, negated)) => DhAtom::Set(ranges, negated),
+                          None => DhAtom::Ch(dh_unescape(c)),
+                      }
+                  }
+                  '[' => {
+                      i += 1;
+                      let mut negated = false;
+                      if chars.get(i) == Some(&'^') {
+                          negated = true;
+                          i += 1;
+                      }
+                      let mut ranges: Vec<(char, char)> = Vec::new();
+                      let mut first = true;
+                      loop {
+                          let c = *chars.get(i)?;
+                          if c == ']' && !first {
+                              i += 1;
+                              break;
+                          }
+                          first = false;
+                          let lo = if c == '\\' {
+                              i += 1;
+                              let e = *chars.get(i)?;
+                              if let Some((class_ranges, class_negated)) = dh_class_escape(e) {
+                                  if !class_negated {
+                                      ranges.extend(class_ranges);
+                                  }
+                                  i += 1;
+                                  continue;
+                              }
+                              dh_unescape(e)
+                          } else {
+                              c
+                          };
+                          i += 1;
+                          if chars.get(i) == Some(&'-') && chars.get(i + 1).map_or(false, |next| *next != ']') {
+                              let hi = chars[i + 1];
+                              i += 2;
+                              ranges.push((lo, hi));
+                          } else {
+                              ranges.push((lo, lo));
+                          }
+                      }
+                      DhAtom::Set(ranges, negated)
+                  }
+                  '(' | ')' | '|' | '^' | '$' | '{' => return None,
+                  c => {
+                      i += 1;
+                      DhAtom::Ch(c)
+                  }
+              };
+              let quant = match chars.get(i) {
+                  Some(&'+') => {
+                      i += 1;
+                      DhQuant::Plus
+                  }
+                  Some(&'*') => {
+                      i += 1;
+                      DhQuant::Star
+                  }
+                  Some(&'?') => {
+                      i += 1;
+                      DhQuant::Opt
+                  }
+                  _ => DhQuant::One,
+              };
+              out.push((atom, quant));
+          }
+          Some(out)
+      }
+
+      fn dh_atom_matches(atom: &DhAtom, c: char) -> bool {
+          match atom {
+              DhAtom::Any => c != '\n',
+              DhAtom::Ch(expected) => *expected == c,
+              DhAtom::Set(ranges, negated) => {
+                  ranges.iter().any(|(lo, hi)| c >= *lo && c <= *hi) != *negated
+              }
+          }
+      }
+
+      /// Greedy match of `program` at the start of `text`; returns the matched length.
+      fn dh_match_here(program: &[(DhAtom, DhQuant)], text: &[char]) -> Option<usize> {
+          if program.is_empty() {
+              return Some(0);
+          }
+          let (atom, quant) = &program[0];
+          let (min, max) = match quant {
+              DhQuant::One => (1usize, 1usize),
+              DhQuant::Opt => (0, 1),
+              DhQuant::Star => (0, usize::MAX),
+              DhQuant::Plus => (1, usize::MAX),
+          };
+          let mut count = 0usize;
+          while count < max && count < text.len() && dh_atom_matches(atom, text[count]) {
+              count += 1;
+          }
+          if count < min {
+              return None;
+          }
+          loop {
+              if let Some(rest) = dh_match_here(&program[1..], &text[count..]) {
+                  return Some(count + rest);
+              }
+              if count == min {
+                  return None;
+              }
+              count -= 1;
+          }
+      }
+
+      /// java.lang.String.split(regex): trailing empty strings are dropped, like the JDK.
+      fn dh_regex_split(value: &str, pattern: &str) -> Vec<String> {
+          let program = match dh_parse_regex(pattern) {
+              Some(program) if !program.is_empty() => program,
+              _ => return value.split(pattern).map(|part| part.to_owned()).collect(),
+          };
+          let chars: Vec<char> = value.chars().collect();
+          let mut out: Vec<String> = Vec::new();
+          let mut start = 0usize;
+          let mut index = 0usize;
+          while index < chars.len() {
+              match dh_match_here(&program, &chars[index..]) {
+                  Some(length) if length > 0 => {
+                      out.push(chars[start..index].iter().collect());
+                      index += length;
+                      start = index;
+                  }
+                  _ => index += 1,
+              }
+          }
+          out.push(chars[start..].iter().collect());
+          while out.len() > 1 && out.last().map_or(false, |last| last.is_empty()) {
+              out.pop();
+          }
+          out
+      }
+      '''
+      open(p, "w", encoding="utf-8").write(s)
+      print("regex split patched")
+      __DH_PY_RXSPLIT__
+      python3 /tmp/rxsplit_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
