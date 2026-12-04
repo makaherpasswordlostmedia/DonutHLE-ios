@@ -4358,6 +4358,233 @@ jobs:
       __DH_PY_TOARRAY__
       python3 /tmp/toarray_fix.py
 
+   - name: Matrix support (Canvas.drawBitmap(Bitmap, Matrix, Paint) drew every sprite at the origin - Tower Raiders scene graph)
+     run: |
+      set -e
+      cat > /tmp/matrix_fix.py <<'__DH_PY_MATRIX__'
+      # android.graphics.Matrix was a no-op stub and drawBitmap(Bitmap, Matrix, Paint) drew every sprite at the origin.
+      # Tower Raiders positions its whole scene graph (SGNode/SGSprite) with Matrix + Canvas.drawBitmap(bmp, matrix, paint).
+      # Implement an affine 2x3 Matrix (row-major like Android: [sx kx tx; ky sy ty]) stored in dhm0..dhm5 object fields.
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_MATRIX" in s:
+          print("matrix already patched"); sys.exit(0)
+
+      def rep(s, old, new, what):
+          n = s.count(old)
+          if n != 1:
+              sys.exit("anchor missing or ambiguous (%d): %s" % (n, what))
+          return s.replace(old, new, 1)
+
+      s = rep(s,
+      """    fn dispatch_framework(
+              &mut self,
+              class_name: &str,
+              method_name: &str,
+              args: &[Value],
+          ) -> Result<Value, VmError> {
+              crate::dhlog::native_call(class_name, method_name);
+      """,
+      """    fn dispatch_framework(
+              &mut self,
+              class_name: &str,
+              method_name: &str,
+              args: &[Value],
+          ) -> Result<Value, VmError> {
+              crate::dhlog::native_call(class_name, method_name);
+              // DH_MATRIX
+              if class_name == "Landroid/graphics/Matrix;" {
+                  if let Some(value) = self.dh_matrix_call(method_name, args) {
+                      return Ok(value);
+                  }
+              }
+              if class_name == "Landroid/graphics/Canvas;" && method_name == "setMatrix" {
+                  let m = match args.get(1) {
+                      Some(Value::Object(id)) => self.dh_mat_get(*id),
+                      _ => [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                  };
+                  self.canvas_state.x = m[2];
+                  self.canvas_state.y = m[5];
+                  self.canvas_state.scale_x = m[0];
+                  self.canvas_state.scale_y = m[4];
+                  return Ok(Value::Void);
+              }
+      """, "dispatch_framework head")
+      # the string anchor above matches dispatch_framework AND dispatch_gdx -> must be unique; handled by rep() assert.
+
+      s = rep(s,
+      """                            Some(Value::Object(_)) => (0.0, 0.0, None),""",
+      """                            Some(Value::Object(matrix)) => {
+                                      // DH_MATRIX: translation + scale of the matrix (rotation/skew are not drawn)
+                                      let m = self.dh_mat_get(*matrix);
+                                      let bw = self.object_field_int(bitmap, "width").unwrap_or(0) as f32;
+                                      let bh = self.object_field_int(bitmap, "height").unwrap_or(0) as f32;
+                                      let (mut w, mut h) = (bw * m[0], bh * m[4]);
+                                      let (mut x, mut y) = (m[2], m[5]);
+                                      if w < 0.0 { x += w; w = -w; }
+                                      if h < 0.0 { y += h; h = -h; }
+                                      (x, y, Some((w, h)))
+                                  }""", "drawBitmap matrix")
+
+      s += r'''
+
+      // DH_MATRIX: affine matrix helpers
+      fn dh_mat_mul(a: &[f32; 6], b: &[f32; 6]) -> [f32; 6] {
+          [
+              a[0] * b[0] + a[1] * b[3],
+              a[0] * b[1] + a[1] * b[4],
+              a[0] * b[2] + a[1] * b[5] + a[2],
+              a[3] * b[0] + a[4] * b[3],
+              a[3] * b[1] + a[4] * b[4],
+              a[3] * b[2] + a[4] * b[5] + a[5],
+          ]
+      }
+
+      impl<'a> Vm<'a> {
+          fn dh_mat_get(&self, id: ObjectId) -> [f32; 6] {
+              let mut m = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+              for (i, slot) in m.iter_mut().enumerate() {
+                  if let Some(v) = self.object_field_float(id, &format!("dhm{i}")) {
+                      *slot = v;
+                  }
+              }
+              m
+          }
+
+          fn dh_mat_set(&mut self, id: ObjectId, m: [f32; 6]) {
+              for (i, v) in m.iter().enumerate() {
+                  self.set_object_field(id, &format!("dhm{i}"), Value::Float(*v));
+              }
+          }
+
+          fn dh_floats(&self, id: ObjectId) -> Vec<f32> {
+              match self.heap_object(id) {
+                  Some(HeapObject::Array { values, .. }) => values
+                      .iter()
+                      .map(|v| match v {
+                          Value::Float(f) => *f,
+                          Value::Double(d) => *d as f32,
+                          Value::Int(i) => *i as f32,
+                          _ => 0.0,
+                      })
+                      .collect(),
+                  _ => Vec::new(),
+              }
+          }
+
+          fn dh_store_floats(&mut self, id: ObjectId, data: &[f32]) {
+              if let Some(HeapObject::Array { values, .. }) = self.heap.get_mut(id as usize) {
+                  for (slot, v) in values.iter_mut().zip(data.iter()) {
+                      *slot = Value::Float(*v);
+                  }
+              }
+          }
+
+          fn dh_matrix_call(&mut self, method_name: &str, args: &[Value]) -> Option<Value> {
+              let me = match args.first() {
+                  Some(Value::Object(id)) => *id,
+                  _ => return None,
+              };
+              let f = |i: usize| match args.get(i) {
+                  Some(Value::Float(v)) => *v,
+                  Some(Value::Int(v)) => *v as f32,
+                  Some(Value::Double(v)) => *v as f32,
+                  _ => 0.0,
+              };
+              let other = |vm: &Self| match args.get(1) {
+                  Some(Value::Object(id)) => vm.dh_mat_get(*id),
+                  _ => [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+              };
+              let cur = self.dh_mat_get(me);
+              let ident = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+              let scale = |sx: f32, sy: f32, px: f32, py: f32| [sx, 0.0, px - px * sx, 0.0, sy, py - py * sy];
+              let rot = |deg: f32| {
+                  let (s, c) = deg.to_radians().sin_cos();
+                  [c, -s, 0.0, s, c, 0.0]
+              };
+              let yes = Some(Value::Int(1));
+              match method_name {
+                  "<init>" => {
+                      let m = other(self);
+                      self.dh_mat_set(me, m);
+                      Some(Value::Void)
+                  }
+                  "reset" => { self.dh_mat_set(me, ident); Some(Value::Void) }
+                  "set" => { let m = other(self); self.dh_mat_set(me, m); Some(Value::Void) }
+                  "setTranslate" => { self.dh_mat_set(me, [1.0, 0.0, f(1), 0.0, 1.0, f(2)]); Some(Value::Void) }
+                  "setScale" => { self.dh_mat_set(me, scale(f(1), f(2), f(3), f(4))); Some(Value::Void) }
+                  "setRotate" => { self.dh_mat_set(me, rot(f(1))); Some(Value::Void) }
+                  "preTranslate" => { self.dh_mat_set(me, dh_mat_mul(&cur, &[1.0, 0.0, f(1), 0.0, 1.0, f(2)])); yes }
+                  "postTranslate" => { self.dh_mat_set(me, dh_mat_mul(&[1.0, 0.0, f(1), 0.0, 1.0, f(2)], &cur)); yes }
+                  "preScale" => { self.dh_mat_set(me, dh_mat_mul(&cur, &scale(f(1), f(2), f(3), f(4)))); yes }
+                  "postScale" => { self.dh_mat_set(me, dh_mat_mul(&scale(f(1), f(2), f(3), f(4)), &cur)); yes }
+                  "preRotate" => { self.dh_mat_set(me, dh_mat_mul(&cur, &rot(f(1)))); yes }
+                  "postRotate" => { self.dh_mat_set(me, dh_mat_mul(&rot(f(1)), &cur)); yes }
+                  "preConcat" => { let o = other(self); self.dh_mat_set(me, dh_mat_mul(&cur, &o)); yes }
+                  "postConcat" => { let o = other(self); self.dh_mat_set(me, dh_mat_mul(&o, &cur)); yes }
+                  "isIdentity" => Some(Value::Int(i32::from(cur == ident))),
+                  "mapRadius" => Some(Value::Float(f(1) * (cur[0] * cur[4] - cur[1] * cur[3]).abs().sqrt())),
+                  "invert" => {
+                      let det = cur[0] * cur[4] - cur[1] * cur[3];
+                      if det.abs() < 1e-12 {
+                          return Some(Value::Int(0));
+                      }
+                      let inv = [
+                          cur[4] / det,
+                          -cur[1] / det,
+                          (cur[1] * cur[5] - cur[4] * cur[2]) / det,
+                          -cur[3] / det,
+                          cur[0] / det,
+                          (cur[3] * cur[2] - cur[0] * cur[5]) / det,
+                      ];
+                      if let Some(Value::Object(dst)) = args.get(1) {
+                          self.dh_mat_set(*dst, inv);
+                      }
+                      Some(Value::Int(1))
+                  }
+                  "mapPoints" | "mapVectors" => {
+                      let vector = method_name == "mapVectors";
+                      let (dst, src) = match (args.get(1), args.get(2)) {
+                          (Some(Value::Object(d)), Some(Value::Object(s))) => (*d, *s),
+                          (Some(Value::Object(d)), _) => (*d, *d),
+                          _ => return Some(Value::Void),
+                      };
+                      let input = self.dh_floats(src);
+                      let mut out = input.clone();
+                      for pair in 0..input.len() / 2 {
+                          let (x, y) = (input[pair * 2], input[pair * 2 + 1]);
+                          out[pair * 2] = cur[0] * x + cur[1] * y + if vector { 0.0 } else { cur[2] };
+                          out[pair * 2 + 1] = cur[3] * x + cur[4] * y + if vector { 0.0 } else { cur[5] };
+                      }
+                      self.dh_store_floats(dst, &out);
+                      Some(Value::Void)
+                  }
+                  "getValues" => {
+                      if let Some(Value::Object(dst)) = args.get(1) {
+                          self.dh_store_floats(*dst, &[cur[0], cur[1], cur[2], cur[3], cur[4], cur[5], 0.0, 0.0, 1.0]);
+                      }
+                      Some(Value::Void)
+                  }
+                  "setValues" => {
+                      if let Some(Value::Object(src)) = args.get(1) {
+                          let v = self.dh_floats(*src);
+                          if v.len() >= 6 {
+                              self.dh_mat_set(me, [v[0], v[1], v[2], v[3], v[4], v[5]]);
+                          }
+                      }
+                      Some(Value::Void)
+                  }
+                  _ => Some(Value::Void),
+              }
+          }
+      }
+      '''
+      open(p, "w", encoding="utf-8").write(s)
+      print("matrix patched")
+      __DH_PY_MATRIX__
+      python3 /tmp/matrix_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
