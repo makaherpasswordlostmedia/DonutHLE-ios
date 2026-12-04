@@ -3924,6 +3924,39 @@ jobs:
       __DH_PY_XMLGLUE__
       python3 /tmp/xml_glue.py
 
+   - name: View.setOnTouchListener(null) is allowed (fixes Tower Raiders onCreate abort in GameView.newStateBegin)
+     run: |
+      set -e
+      cat > /tmp/touchnull_fix.py <<'__DH_PY_TOUCHNULL__'
+      # View.setOnTouchListener(null) arrives as Int(0)/Null (Tower Raiders GameView.newStateBegin) and used to abort onCreate:
+      # "framework argument 1 is not an object while dispatching SurfaceView->setOnTouchListener". Treat it as "remove the listener".
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      old = """                let view = object_arg(args, 0)?;
+                      let listener = object_arg(args, 1)?;
+                      self.view_touch_listeners.insert(view, listener);
+                      return Ok(Value::Void);"""
+      new = """                let view = object_arg(args, 0)?;
+                      match args.get(1) {
+                          Some(Value::Object(listener)) => {
+                              let listener = *listener;
+                              self.view_touch_listeners.insert(view, listener);
+                          }
+                          _ => {
+                              self.view_touch_listeners.remove(&view); // DH_TOUCH_NULL: setOnTouchListener(null)
+                          }
+                      }
+                      return Ok(Value::Void);"""
+      if "DH_TOUCH_NULL" in s:
+          print("touch null already patched"); sys.exit(0)
+      if s.count(old) != 1:
+          sys.exit("anchor missing or ambiguous (%d): setOnTouchListener" % s.count(old))
+      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+      print("touch null patched")
+      __DH_PY_TOUCHNULL__
+      python3 /tmp/touchnull_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
