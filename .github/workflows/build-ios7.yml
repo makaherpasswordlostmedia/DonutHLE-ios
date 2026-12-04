@@ -4484,6 +4484,135 @@ jobs:
       __DH_PY_ENUM__
       python3 /tmp/enum_fix.py
 
+   - name: Fix java.util.Arrays.sort / Collections.sort with Comparator (Arrays.sort was not implemented - Replica Island GameObjectFactory.<init> via StandardSorter)
+     run: |
+      cat > /tmp/arrays_sort_fix.py <<'__DH_PY_ASORT__'
+      # java.util.Arrays.sort (all overloads) + Collections.sort(list, comparator): stable merge sort that calls the app's Comparator.compare()
+      # (fixes Replica Island: "framework method Ljava/util/Arrays;->sort is not implemented" in GameObjectFactory.<init> / StandardSorter.sort)
+      import re, sys
+      p = 'src/vm.rs'
+      s = open(p).read()
+      if 'DH_ARRAYS_SORT' in s:
+          print('Arrays.sort already patched'); sys.exit(0)
+
+      helper = '''    // DH_ARRAYS_SORT
+          fn dh_compare_pair(&mut self, comparator: Option<ObjectId>, left: &Value, right: &Value) -> Result<i32, VmError> {
+              if let Some(cmp) = comparator {
+                  if self.has_instance_method(cmp, "compare") {
+                      let result = self.run_instance_method(cmp, "compare", vec![left.clone(), right.clone()])?;
+                      return Ok(match result {
+                          Value::Int(v) => v,
+                          Value::Long(v) => v.signum() as i32,
+                          _ => 0,
+                      });
+                  }
+              }
+              Ok(compare_values(left, right, 0, 0)
+                  .unwrap_or_else(|_| value_sort_key(left).cmp(&value_sort_key(right)) as i32))
+          }
+
+          fn dh_sort_values(&mut self, values: Vec<Value>, comparator: Option<ObjectId>) -> Result<Vec<Value>, VmError> {
+              // stable bottom-up merge sort; the comparator may fail, so no slice::sort_by
+              let n = values.len();
+              if n < 2 {
+                  return Ok(values);
+              }
+              let mut src = values;
+              let mut width = 1usize;
+              while width < n {
+                  let mut dst: Vec<Value> = Vec::with_capacity(n);
+                  let mut start = 0usize;
+                  while start < n {
+                      let mid = (start + width).min(n);
+                      let end = (start + 2 * width).min(n);
+                      let (mut i, mut j) = (start, mid);
+                      while i < mid && j < end {
+                          if self.dh_compare_pair(comparator, &src[j], &src[i])? < 0 {
+                              dst.push(src[j].clone());
+                              j += 1;
+                          } else {
+                              dst.push(src[i].clone());
+                              i += 1;
+                          }
+                      }
+                      while i < mid {
+                          dst.push(src[i].clone());
+                          i += 1;
+                      }
+                      while j < end {
+                          dst.push(src[j].clone());
+                          j += 1;
+                      }
+                      start = end;
+                  }
+                  src = dst;
+                  width *= 2;
+              }
+              Ok(src)
+          }
+
+      '''
+      m = re.search(r'    fn dispatch_framework\(', s)
+      if not m:
+          sys.exit('anchor missing: dispatch_framework')
+      s = s[:m.start()] + helper + s[m.start():]
+
+      m = re.search(r'fn dispatch_framework\(\s*&mut self,\s*class_name: &str,\s*method_name: &str,\s*args: &\[Value\],\s*\) -> Result<Value, VmError> \{\n', s)
+      if not m:
+          sys.exit('anchor missing: dispatch_framework body')
+      block = '''        if class_name == "Ljava/util/Arrays;" && method_name == "sort" {
+                  // sort(a) | sort(a, cmp) | sort(a, from, to) | sort(a, from, to, cmp)
+                  let array = object_arg(args, 0)?;
+                  let (from_arg, to_arg) = match (args.get(1), args.get(2)) {
+                      (Some(Value::Int(a)), Some(Value::Int(b))) => (Some(*a), Some(*b)),
+                      _ => (None, None),
+                  };
+                  let comparator = match args.last() {
+                      Some(Value::Object(id)) if args.len() == 2 || args.len() == 4 => Some(*id),
+                      _ => None,
+                  };
+                  let values = match self.heap_object(array) {
+                      Some(HeapObject::Array { values, .. }) => values.clone(),
+                      _ => return Err(self.error(0, 0, "Arrays.sort target is not an array")),
+                  };
+                  let from = (from_arg.unwrap_or(0).max(0) as usize).min(values.len());
+                  let to = (to_arg.unwrap_or(values.len() as i32).max(0) as usize).min(values.len()).max(from);
+                  let sorted = self.dh_sort_values(values[from..to].to_vec(), comparator)?;
+                  if let Some(HeapObject::Array { values, .. }) = self.heap.get_mut(array as usize) {
+                      for (offset, value) in sorted.into_iter().enumerate() {
+                          values[from + offset] = value;
+                      }
+                  }
+                  return Ok(Value::Void);
+              }
+      '''
+      s = s[:m.end()] + block + s[m.end():]
+
+      old = '''            values.sort_by(|left, right| {
+                      compare_values(left, right, 0, 0)
+                          .map(|value| value.cmp(&0))
+                          .unwrap_or_else(|_| value_sort_key(left).cmp(&value_sort_key(right)))
+                  });
+                  if let Some(HeapObject::Collection(target)) = self.heap.get_mut(list as usize) {
+                      *target = values;
+                  }'''
+      new = '''            let dh_cmp = match args.get(1) {
+                      Some(Value::Object(id)) => Some(*id),
+                      _ => None,
+                  };
+                  let values = self.dh_sort_values(values, dh_cmp)?;
+                  if let Some(HeapObject::Collection(target)) = self.heap.get_mut(list as usize) {
+                      *target = values;
+                  }'''
+      if s.count(old) == 1:
+          s = s.replace(old, new, 1)
+      else:
+          print('note: Collections.sort anchor not found (%d), left as is' % s.count(old))
+      open(p, 'w').write(s)
+      print('patched Arrays.sort')
+      __DH_PY_ASORT__
+      python3 /tmp/arrays_sort_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
