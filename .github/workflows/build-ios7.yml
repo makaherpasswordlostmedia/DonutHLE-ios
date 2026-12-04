@@ -3374,6 +3374,556 @@ jobs:
       __DH_PY_QUEUE__
       python3 /tmp/queue_fix.py
 
+   - name: res/xml support (Resources.getIdentifier/getXml, XmlResourceParser) + Intent extras and Activity.getIntent (Tower Raiders loads levels from XML)
+     run: |
+      set -e
+      cat > src/axml_pull.rs <<'__DH_RS_AXML__'
+      //! DH_XML_PULL: a small pull-parser model over Android binary XML (res/xml/*.xml), for Resources.getXml().
+      //! std only. Events follow XmlPullParser: START_TAG=2, END_TAG=3, TEXT=4 (START_DOCUMENT=0 / END_DOCUMENT=1 are implicit).
+
+      #[derive(Debug, Clone, Default)]
+      pub struct XmlAttr {
+          pub ns: String,
+          pub name: String,
+          pub raw: Option<String>,
+          pub vtype: u8,
+          pub data: u32,
+      }
+
+      #[derive(Debug, Clone, Default)]
+      pub struct XmlEvent {
+          pub kind: i32,
+          pub name: String,
+          pub text: String,
+          pub depth: i32,
+          pub attrs: Vec<XmlAttr>,
+      }
+
+      fn rd16(b: &[u8], o: usize) -> Option<u16> {
+          b.get(o..o + 2).map(|s| u16::from_le_bytes([s[0], s[1]]))
+      }
+      fn rd32(b: &[u8], o: usize) -> Option<u32> {
+          b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+      }
+
+      fn parse_pool(b: &[u8], at: usize) -> Option<Vec<String>> {
+          let header = rd16(b, at + 2)? as usize;
+          let size = rd32(b, at + 4)? as usize;
+          let count = rd32(b, at + 8)? as usize;
+          let flags = rd32(b, at + 16)?;
+          let start = rd32(b, at + 20)? as usize;
+          let end = at.checked_add(size)?.min(b.len());
+          let mut out = Vec::with_capacity(count);
+          for i in 0..count {
+              let rel = rd32(b, at + header + 4 * i)? as usize;
+              let mut p = at + start + rel;
+              if p >= end {
+                  out.push(String::new());
+                  continue;
+              }
+              if flags & 0x100 != 0 {
+                  // UTF-8: u16 length (chars), u8/u16 length (bytes), data
+                  let c = *b.get(p)? as usize;
+                  p += if c & 0x80 != 0 { 2 } else { 1 };
+                  let l0 = *b.get(p)? as usize;
+                  let (len, adv) = if l0 & 0x80 != 0 { (((l0 & 0x7f) << 8) | *b.get(p + 1)? as usize, 2) } else { (l0, 1) };
+                  p += adv;
+                  out.push(String::from_utf8_lossy(b.get(p..p + len)?).into_owned());
+              } else {
+                  let mut len = rd16(b, p)? as usize;
+                  p += 2;
+                  if len & 0x8000 != 0 {
+                      len = ((len & 0x7fff) << 16) | rd16(b, p)? as usize;
+                      p += 2;
+                  }
+                  let mut units = Vec::with_capacity(len);
+                  for k in 0..len {
+                      units.push(rd16(b, p + 2 * k)?);
+                  }
+                  out.push(String::from_utf16_lossy(&units));
+              }
+          }
+          Some(out)
+      }
+
+      fn pool_get(pool: &[String], idx: u32) -> Option<String> {
+          if idx == 0xFFFF_FFFF {
+              None
+          } else {
+              pool.get(idx as usize).cloned()
+          }
+      }
+
+      pub fn parse(b: &[u8]) -> Option<Vec<XmlEvent>> {
+          if rd16(b, 0)? != 0x0003 {
+              return None;
+          }
+          let total = (rd32(b, 4)? as usize).min(b.len());
+          let mut pool: Vec<String> = Vec::new();
+          let mut events: Vec<XmlEvent> = Vec::new();
+          let mut depth = 0i32;
+          let mut off = rd16(b, 2)? as usize;
+          while off + 8 <= total {
+              let kind = rd16(b, off)?;
+              let header = rd16(b, off + 2)? as usize;
+              let size = rd32(b, off + 4)? as usize;
+              if size < 8 {
+                  break;
+              }
+              match kind {
+                  0x0001 => pool = parse_pool(b, off)?,
+                  0x0102 => {
+                      let base = off + header;
+                      let name = pool_get(&pool, rd32(b, base + 4)?).unwrap_or_default();
+                      let attr_start = rd16(b, base + 8)? as usize;
+                      let attr_size = (rd16(b, base + 10)? as usize).max(20);
+                      let attr_count = rd16(b, base + 12)? as usize;
+                      let mut attrs = Vec::with_capacity(attr_count);
+                      for i in 0..attr_count {
+                          let a = base + attr_start + i * attr_size;
+                          attrs.push(XmlAttr {
+                              ns: pool_get(&pool, rd32(b, a)?).unwrap_or_default(),
+                              name: pool_get(&pool, rd32(b, a + 4)?).unwrap_or_default(),
+                              raw: pool_get(&pool, rd32(b, a + 8)?),
+                              vtype: *b.get(a + 15)?,
+                              data: rd32(b, a + 16)?,
+                          });
+                      }
+                      depth += 1;
+                      events.push(XmlEvent { kind: 2, name, text: String::new(), depth, attrs });
+                  }
+                  0x0103 => {
+                      let base = off + header;
+                      let name = pool_get(&pool, rd32(b, base + 4)?).unwrap_or_default();
+                      events.push(XmlEvent { kind: 3, name, text: String::new(), depth, attrs: Vec::new() });
+                      depth -= 1;
+                  }
+                  0x0104 => {
+                      let base = off + header;
+                      let text = pool_get(&pool, rd32(b, base)?).unwrap_or_default();
+                      events.push(XmlEvent { kind: 4, name: String::new(), text, depth, attrs: Vec::new() });
+                  }
+                  _ => {}
+              }
+              off += size;
+          }
+          Some(events)
+      }
+
+      impl XmlAttr {
+          /// Attribute value as text, the way XmlResourceParser.getAttributeValue shows it.
+          pub fn text(&self) -> String {
+              if let Some(raw) = &self.raw {
+                  return raw.clone();
+              }
+              match self.vtype {
+                  0x10 => (self.data as i32).to_string(),
+                  0x11 => format!("0x{:x}", self.data),
+                  0x12 => (if self.data != 0 { "true" } else { "false" }).to_owned(),
+                  0x04 => f32::from_bits(self.data).to_string(),
+                  0x01 => format!("@{:x}", self.data),
+                  _ => (self.data as i32).to_string(),
+              }
+          }
+          pub fn int_or(&self, default: i32) -> i32 {
+              match self.vtype {
+                  0x10 | 0x11 | 0x12 | 0x01 => self.data as i32,
+                  0x04 => f32::from_bits(self.data) as i32,
+                  _ => self.raw.as_deref().and_then(|s| s.trim().parse().ok()).unwrap_or(default),
+              }
+          }
+          pub fn float_or(&self, default: f32) -> f32 {
+              match self.vtype {
+                  0x04 => f32::from_bits(self.data),
+                  0x10 | 0x11 => self.data as i32 as f32,
+                  _ => self.raw.as_deref().and_then(|s| s.trim().parse().ok()).unwrap_or(default),
+              }
+          }
+          pub fn bool_or(&self, default: bool) -> bool {
+              match self.vtype {
+                  0x12 | 0x10 | 0x11 => self.data != 0,
+                  _ => match self.raw.as_deref() {
+                      Some(s) if s.eq_ignore_ascii_case("true") => true,
+                      Some(s) if s.eq_ignore_ascii_case("false") => false,
+                      _ => default,
+                  },
+              }
+          }
+      }
+
+      // ---- resource registry + parsed-document cache (process-wide; one app per process) -------------------------------------
+      use std::collections::HashMap;
+      use std::sync::{Arc, Mutex, OnceLock};
+
+      #[derive(Default)]
+      struct Registry {
+          by_name: HashMap<(String, String), u32>,
+          by_id: HashMap<u32, (String, String)>,
+          docs: HashMap<u32, Arc<Vec<XmlEvent>>>,
+      }
+
+      fn registry() -> &'static Mutex<Registry> {
+          static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+          REGISTRY.get_or_init(|| Mutex::new(Registry::default()))
+      }
+
+      pub fn reset_resources() {
+          if let Ok(mut r) = registry().lock() {
+              *r = Registry::default();
+          }
+      }
+
+      pub fn register_resource(id: u32, type_name: &str, name: &str) {
+          if let Ok(mut r) = registry().lock() {
+              r.by_name.insert((type_name.to_owned(), name.to_owned()), id);
+              r.by_id.insert(id, (type_name.to_owned(), name.to_owned()));
+          }
+      }
+
+      /// Resources.getIdentifier(name, type, package): 0 when there is no such resource.
+      pub fn identifier(name: &str, type_name: &str) -> u32 {
+          registry()
+              .lock()
+              .ok()
+              .and_then(|r| r.by_name.get(&(type_name.to_owned(), name.to_owned())).copied())
+              .unwrap_or(0)
+      }
+
+      /// APK path of a compiled xml resource, e.g. 0x7f060003 -> res/xml/level1.xml
+      pub fn xml_path(id: u32) -> Option<String> {
+          let r = registry().lock().ok()?;
+          let (type_name, name) = r.by_id.get(&id)?;
+          if type_name == "xml" {
+              Some(format!("res/xml/{name}.xml"))
+          } else {
+              None
+          }
+      }
+
+      /// Parse and cache a compiled xml resource under its resource id.
+      pub fn load_xml(id: u32, bytes: &[u8]) -> bool {
+          match parse(bytes) {
+              Some(events) => {
+                  if let Ok(mut r) = registry().lock() {
+                      r.docs.insert(id, Arc::new(events));
+                  }
+                  true
+              }
+              None => false,
+          }
+      }
+
+      pub fn cached(id: u32) -> Option<Arc<Vec<XmlEvent>>> {
+          registry().lock().ok()?.docs.get(&id).cloned()
+      }
+
+      /// First level of the game's levels.xml (attribute levelXml/levelXML), used to start the in-game activity without the level menu.
+      pub fn default_level(read: &dyn Fn(&str) -> Option<Vec<u8>>) -> String {
+          let id = identifier("levels", "xml");
+          let from_doc = |events: &[XmlEvent]| {
+              events
+                  .iter()
+                  .filter(|e| e.kind == 2 && e.name.eq_ignore_ascii_case("level"))
+                  .find_map(|e| e.attrs.iter().find(|a| a.name.eq_ignore_ascii_case("levelxml")).map(|a| a.text()))
+          };
+          if let Some(events) = cached(id) {
+              if let Some(found) = from_doc(&events) {
+                  return found;
+              }
+          }
+          if let Some(path) = xml_path(id) {
+              if let Some(bytes) = read(&path) {
+                  if let Some(events) = parse(&bytes) {
+                      if let Some(found) = from_doc(&events) {
+                          return found;
+                      }
+                  }
+              }
+          }
+          "level1".to_owned()
+      }
+
+      #[cfg(test)]
+      mod tests {
+          use super::*;
+          #[test]
+          fn rejects_garbage() {
+              assert!(parse(&[1, 2, 3]).is_none());
+          }
+      }
+      __DH_RS_AXML__
+      cat > /tmp/xml_glue.py <<'__DH_PY_XMLGLUE__'
+      # Wire res/xml support (Resources.getIdentifier/getXml/getText, XmlResourceParser) and Intent extras / Activity.getIntent into the VM.
+      import sys
+
+      def rep(s, old, new, what):
+          n = s.count(old)
+          if n != 1:
+              sys.exit("anchor missing or ambiguous (%d): %s" % (n, what))
+          return s.replace(old, new, 1)
+
+      def load(p):
+          return open(p, encoding="utf-8").read()
+
+      def save(p, s):
+          open(p, "w", encoding="utf-8").write(s)
+
+      # ---------------------------------------------------------------- lib.rs
+      p = "src/lib.rs"
+      s = load(p)
+      if "pub mod axml_pull;" not in s:
+          s = rep(s, "pub mod audio;\n", "pub mod audio;\npub mod axml_pull;\n", "lib.rs mod")
+          save(p, s)
+
+      # ---------------------------------------------------------------- runtime.rs: register resource names/ids
+      p = "src/runtime.rs"
+      s = load(p)
+      if "DH_XML_PULL" in s:
+          print("runtime.rs xml already patched")
+      else:
+          s = rep(s,
+      """                for value in &resources.values {
+                          framework
+                              .resources
+                              .insert(value.id, Value::String(value.value.clone()));""",
+      """                crate::axml_pull::reset_resources(); // DH_XML_PULL
+                      for value in &resources.values {
+                          crate::axml_pull::register_resource(value.id, &value.type_name, &value.name);
+                          framework
+                              .resources
+                              .insert(value.id, Value::String(value.value.clone()));""",
+              "resource loop")
+          save(p, s)
+
+      # ---------------------------------------------------------------- vm.rs
+      p = "src/vm.rs"
+      s = load(p)
+      if "DH_XML_PULL" in s:
+          print("vm.rs xml already patched")
+          sys.exit(0)
+
+      # 1. Resources.getIdentifier / getXml / getText
+      s = rep(s,
+      """                "getString" => {
+                          let id = int_arg(args, 1).unwrap_or(0) as u32;
+                          if self.framework.resources.get(id).is_none() {""",
+      """                // DH_XML_PULL
+                      "getIdentifier" => {
+                          let name = self.string_arg(args, 1).unwrap_or_default();
+                          let type_name = self.string_arg(args, 2).unwrap_or_default();
+                          Ok(Value::Int(crate::axml_pull::identifier(&name, &type_name) as i32))
+                      }
+                      "getXml" => {
+                          let xml_id = int_arg(args, 1).unwrap_or(0) as u32;
+                          let bytes = crate::axml_pull::xml_path(xml_id).and_then(|path| {
+                              self.framework
+                                  .assets
+                                  .as_ref()
+                                  .and_then(|assets| assets.read(&path))
+                          });
+                          let loaded = bytes.map_or(false, |bytes| crate::axml_pull::load_xml(xml_id, &bytes));
+                          if !loaded {
+                              dh_log_limited(
+                                  "XML-MISSING",
+                                  40,
+                                  format!("getXml id={} (0x{:x}) could not be loaded", xml_id, xml_id),
+                              );
+                          }
+                          let parser = self.alloc_instance("Landroid/content/res/XmlResourceParser;");
+                          self.set_object_field(parser, "xml_id", Value::Int(xml_id as i32));
+                          self.set_object_field(parser, "xml_pos", Value::Int(0));
+                          Ok(Value::Object(parser))
+                      }
+                      "getString" | "getText" => {
+                          let id = int_arg(args, 1).unwrap_or(0) as u32;
+                          if self.framework.resources.get(id).is_none() {""",
+          "Resources arms")
+
+      # 2. XmlResourceParser + Intent extras
+      s = rep(s,
+      """        if class_name == "Landroid/content/Intent;" {
+                  let receiver = object_arg(args, 0)?;
+                  return match method_name {""",
+      """        // DH_XML_PULL: XmlResourceParser over res/xml/*.xml (Resources.getXml)
+              if class_name == "Landroid/content/res/XmlResourceParser;"
+                  || class_name == "Lorg/xmlpull/v1/XmlPullParser;"
+              {
+                  let receiver = object_arg(args, 0)?;
+                  let xml_id = self.object_field_int(receiver, "xml_id").unwrap_or(0) as u32;
+                  let pos = self.object_field_int(receiver, "xml_pos").unwrap_or(0).max(0) as usize;
+                  let events = crate::axml_pull::cached(xml_id).unwrap_or_default();
+                  let count = events.len();
+                  let kind_at = |p: usize| -> i32 {
+                      if p == 0 {
+                          0
+                      } else if p > count {
+                          1
+                      } else {
+                          events[p - 1].kind
+                      }
+                  };
+                  let current: Option<&crate::axml_pull::XmlEvent> = if pos >= 1 && pos <= count {
+                      Some(&events[pos - 1])
+                  } else {
+                      None
+                  };
+                  return match method_name {
+                      "next" | "nextToken" => {
+                          let next = (pos + 1).min(count + 1);
+                          self.set_object_field(receiver, "xml_pos", Value::Int(next as i32));
+                          Ok(Value::Int(kind_at(next)))
+                      }
+                      "getEventType" => Ok(Value::Int(kind_at(pos))),
+                      "getName" => Ok(match current {
+                          Some(event) if event.kind != 4 => Value::String(event.name.clone()),
+                          _ => Value::Null,
+                      }),
+                      "getText" => Ok(match current {
+                          Some(event) => Value::String(event.text.clone()),
+                          None => Value::Null,
+                      }),
+                      "getDepth" => Ok(Value::Int(current.map_or(0, |event| event.depth))),
+                      "isEmptyElementTag" => Ok(Value::Int(0)),
+                      "getAttributeCount" => Ok(Value::Int(current.map_or(-1, |event| event.attrs.len() as i32))),
+                      "getPositionDescription" => Ok(Value::String(String::new())),
+                      other if other.starts_with("getAttribute") => {
+                          // (index, ...) or (namespace, name, ...)
+                          let by_index = matches!(args.get(1), Some(Value::Int(_)));
+                          let (attr, default_at) = if by_index {
+                              let index = int_arg(args, 1).unwrap_or(-1);
+                              (
+                                  current.and_then(|event| {
+                                      if index >= 0 {
+                                          event.attrs.get(index as usize)
+                                      } else {
+                                          None
+                                      }
+                                  }),
+                                  2usize,
+                              )
+                          } else {
+                              let name = self.string_arg(args, 2).unwrap_or_default();
+                              (xml_attr_find(current, &name), 3usize)
+                          };
+                          match other {
+                              "getAttributeName" => Ok(attr.map_or(Value::Null, |a| Value::String(a.name.clone()))),
+                              "getAttributeNamespace" => Ok(attr.map_or(Value::Null, |a| Value::String(a.ns.clone()))),
+                              "getAttributeValue" => Ok(attr.map_or(Value::Null, |a| Value::String(a.text()))),
+                              "getAttributeIntValue"
+                              | "getAttributeResourceValue"
+                              | "getAttributeUnsignedIntValue"
+                              | "getAttributeListValue" => {
+                                  let default = int_arg(args, default_at).unwrap_or(0);
+                                  Ok(Value::Int(attr.map_or(default, |a| a.int_or(default))))
+                              }
+                              "getAttributeFloatValue" => {
+                                  let default = float_arg(args, default_at).unwrap_or(0.0);
+                                  Ok(Value::Float(attr.map_or(default, |a| a.float_or(default))))
+                              }
+                              "getAttributeBooleanValue" => {
+                                  let default = int_arg(args, default_at).unwrap_or(0) != 0;
+                                  Ok(Value::Int(i32::from(attr.map_or(default, |a| a.bool_or(default)))))
+                              }
+                              _ => Ok(Value::Void),
+                          }
+                      }
+                      _ => Ok(Value::Void),
+                  };
+              }
+              if class_name == "Landroid/content/Intent;" {
+                  let receiver = object_arg(args, 0)?;
+                  return match method_name {""",
+          "xml parser + intent head")
+
+      s = rep(s,
+      """                | "setComponent" | "setClass" | "setClassName" | "putExtra" => {
+                          Ok(Value::Object(receiver))
+                      }""",
+      """                | "setComponent" | "setClass" | "setClassName" => {
+                          Ok(Value::Object(receiver))
+                      }
+                      // DH_INTENT_EXTRAS: extras are kept as "x:<key>" fields
+                      "putExtra" => {
+                          let key = self.string_arg(args, 1).unwrap_or_default();
+                          let value = args.get(2).cloned().unwrap_or(Value::Null);
+                          self.set_object_field(receiver, &format!("x:{key}"), value);
+                          Ok(Value::Object(receiver))
+                      }
+                      "getStringExtra" => {
+                          let key = self.string_arg(args, 1).unwrap_or_default();
+                          Ok(match self.object_field_string(receiver, &format!("x:{key}")) {
+                              Some(value) => Value::String(value),
+                              None => Value::Null,
+                          })
+                      }
+                      "getIntExtra" | "getBooleanExtra" => {
+                          let key = self.string_arg(args, 1).unwrap_or_default();
+                          let default = int_arg(args, 2).unwrap_or(0);
+                          Ok(Value::Int(
+                              self.object_field_int(receiver, &format!("x:{key}")).unwrap_or(default),
+                          ))
+                      }
+                      "hasExtra" => {
+                          let key = self.string_arg(args, 1).unwrap_or_default();
+                          let present = match self.heap_object(receiver) {
+                              Some(HeapObject::Instance { fields, .. }) => fields.contains_key(&format!("x:{key}")),
+                              _ => false,
+                          };
+                          Ok(Value::Int(i32::from(present)))
+                      }""",
+          "intent extras")
+
+      # 3. Activity.getIntent (both Activity dispatch sites)
+      s = rep(s,
+      """                "getApplicationContext" => return Ok(args.first().cloned().unwrap_or(Value::Null)),""",
+      """                "getIntent" => return Ok(self.dh_get_intent(args)), // DH_INTENT_EXTRAS
+                      "getApplicationContext" => return Ok(args.first().cloned().unwrap_or(Value::Null)),""",
+          "getIntent site 1")
+      s = rep(s,
+      """                "getApplicationContext" => object_arg(args, 0).map(Value::Object),""",
+      """                "getIntent" => Ok(self.dh_get_intent(args)), // DH_INTENT_EXTRAS
+                      "getApplicationContext" => object_arg(args, 0).map(Value::Object),""",
+          "getIntent site 2")
+
+      s += '''
+      // DH_XML_PULL
+      fn xml_attr_find<'a>(
+          event: Option<&'a crate::axml_pull::XmlEvent>,
+          name: &str,
+      ) -> Option<&'a crate::axml_pull::XmlAttr> {
+          event.and_then(|event| event.attrs.iter().find(|attr| attr.name.eq_ignore_ascii_case(name)))
+      }
+
+      // DH_INTENT_EXTRAS
+      impl<'a> Vm<'a> {
+          /// Activity.getIntent(): one Intent per activity. Tower Raiders' in-game activity is started directly (the level menu is
+          /// skipped), so give it the extras LevelSelect.LaunchGame would have passed: the first level and difficulty 0.
+          fn dh_get_intent(&mut self, args: &[Value]) -> Value {
+              let activity = match args.first() {
+                  Some(Value::Object(activity)) => *activity,
+                  _ => return Value::Null,
+              };
+              if let Some(existing) = self.object_field_object(activity, "dh_intent") {
+                  return Value::Object(existing);
+              }
+              let intent = self.alloc_instance("Landroid/content/Intent;");
+              if self.diag_class_of(activity) == "Lcom/gianormousgames/towerraidersgold/Game/TowerGame;" {
+                  let level = crate::axml_pull::default_level(&|path: &str| {
+                      self.framework.assets.as_ref().and_then(|assets| assets.read(path))
+                  });
+                  self.set_object_field(intent, "x:level", Value::String(level));
+                  self.set_object_field(intent, "x:difficulty", Value::Int(0));
+              }
+              self.set_object_field(activity, "dh_intent", Value::Object(intent));
+              Value::Object(intent)
+          }
+      }
+      '''
+      save(p, s)
+      print("xml/intent glue patched")
+      __DH_PY_XMLGLUE__
+      python3 /tmp/xml_glue.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
