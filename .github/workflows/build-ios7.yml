@@ -2937,6 +2937,30 @@ jobs:
       __DH_PY_VIBR__
       python3 /tmp/vibrator_fix.py
 
+   - name: LaunchPlan.other_activities (non-launcher manifest activities, used by the generic in-game activity boot)
+     run: |
+      set -e
+      cat > /tmp/other_acts.py <<'__DH_PY_OTHERACT__'
+      import sys
+      p = "src/runtime.rs"
+      s = open(p, encoding="utf-8").read()
+      if "other_activities" in s:
+          print("other_activities already patched")
+          sys.exit(0)
+      def rep(s, old, new, what):
+          if s.count(old) != 1:
+              sys.exit("anchor missing or ambiguous (%d): %s" % (s.count(old), what))
+          return s.replace(old, new, 1)
+      s = rep(s, "    pub entry_method: bool,\n    pub resources",
+              "    pub entry_method: bool,\n    pub other_activities: Vec<String>,\n    pub resources", "struct field")
+      s = rep(s, "            entry_method,\n        })", "            entry_method,\n            other_activities,\n        })", "constructor")
+      s = rep(s, "        let entry_method = dex.method_code(",
+              "        let other_activities: Vec<String> = manifest\n            .activities\n            .iter()\n            .filter(|info| info.name != activity)\n            .map(|info| format!(\"L{};\", info.name.replace('.', \"/\")))\n            .collect();\n        let entry_method = dex.method_code(", "computation")
+      open(p, "w", encoding="utf-8").write(s)
+      print("other_activities patched")
+      __DH_PY_OTHERACT__
+      python3 /tmp/other_acts.py
+
    - name: Tower Raiders (Canvas/SurfaceView + XML menu) - boot TowerGame, inflate GameView, drive frames from its draw thread
      run: |
       set -e
@@ -3061,7 +3085,7 @@ jobs:
       """                    .or_else(|| vm.find_drawable_instance())
                           .ok_or_else(|| {""",
       """                    .or_else(|| vm.find_drawable_instance())
-                          .or_else(|| boot_surface_game(&mut vm, &plan.dex))
+                          .or_else(|| boot_surface_game(&mut vm, &plan.dex, &plan.other_activities))
                           .ok_or_else(|| {""",
               "boot fallback")
           s += '''
@@ -3129,13 +3153,13 @@ jobs:
           sys.exit(0)
 
       s = rep(s,
-      """                    .or_else(|| boot_surface_game(&mut vm, &plan.dex))
+      """                    .or_else(|| boot_surface_game(&mut vm, &plan.dex, &plan.other_activities))
                           .ok_or_else(|| {
                               anyhow::anyhow!(
                                   "application has no ApplicationListener, TinySantaView or drawable view (onDraw/onDrawFrame/render)"
                               )
                           })?""",
-      """                    .or_else(|| match boot_surface_game(&mut vm, &plan.dex) {
+      """                    .or_else(|| match boot_surface_game(&mut vm, &plan.dex, &plan.other_activities) {
                               Ok(view) => Some(view),
                               Err(reason) => {
                                   surface_reason = reason; // DH_TOWER_BOOT2
@@ -3171,66 +3195,146 @@ jobs:
       i = s.index("fn boot_surface_game(")
       head = s[:i]
       # keep the doc comment that precedes the function
-      s = head + '''fn boot_surface_game(vm: &mut Vm<'static>, dex: &DexFile) -> Result<ObjectId, String> {
-          const GAME: &str = "Lcom/gianormousgames/towerraidersgold/Game/TowerGame;";
-          const VIEW: &str = "Lcom/gianormousgames/towerraidersgold/Game/GameView;";
+      s = head + '''fn boot_surface_game(vm: &mut Vm<'static>, dex: &DexFile, others: &[String]) -> Result<ObjectId, String> {
+          const TOWER_GAME: &str = "Lcom/gianormousgames/towerraidersgold/Game/TowerGame;";
+          const TOWER_VIEW: &str = "Lcom/gianormousgames/towerraidersgold/Game/GameView;";
           let find = |class: &str, name: &str| {
               dex.methods
                   .iter()
                   .position(|method| method.class_name == class && method.name == name)
           };
-          let on_create = find(GAME, "onCreate").ok_or_else(|| "TowerGame.onCreate is not in this dex".to_owned())?;
-          crate::dhlog::phase("boot: launcher has nothing drawable, starting in-game activity TowerGame");
-          let activity = vm.alloc_instance(GAME);
-          let mut note = String::new();
-          if let Some(init) = find(GAME, "<init>") {
-              if let Err(error) = vm.run_method(init, vec![VmValue::Object(activity)]) {
-                  crate::dhlog::app_log("e", &format!("TowerGame.<init> failed: {error}"));
-                  note = format!("TowerGame.<init> failed: {error}");
+          // Candidate in-game activities: the known Tower Raiders one first, then every other activity declared in the
+          // manifest that has an onCreate (Replica Island: AndouKun, ...). The first one that produces something drawable wins.
+          let mut candidates: Vec<String> = Vec::new();
+          if find(TOWER_GAME, "onCreate").is_some() {
+              candidates.push(TOWER_GAME.to_owned());
+          }
+          for class in others {
+              if find(class, "onCreate").is_some() && !candidates.contains(class) {
+                  candidates.push(class.clone());
               }
           }
-          // DH_TOWER_BOOT2: a failing onCreate is not fatal. findViewById(gameview) usually ran before the failure, so the
-          // GameView exists and can still be driven; the failure is only reported.
-          if let Err(error) = vm.run_method(on_create, vec![VmValue::Object(activity), VmValue::Null]) {
-              note = format!("TowerGame.onCreate failed: {error}");
-              crate::dhlog::app_log("e", &note);
-              crate::dhlog::set_cause(note.clone());
+          if candidates.is_empty() {
+              return Err("no in-game activity with onCreate in this dex (launcher draws nothing)".to_owned());
           }
           let width = vm.framework.gles.framebuffer().width().max(1) as i32;
           let height = vm.framework.gles.framebuffer().height().max(1) as i32;
-          vm.framework.surface_size = (width, height);
-          vm.run_activity_lifecycle(activity, width, height);
-          if let Some(view) = vm.find_instance_by_class(VIEW) {
-              return Ok(view);
-          }
-          // Still no GameView: build it by hand (GameView(Context, AttributeSet) registers itself as SurfaceHolder callback
-          // and creates its draw thread), then deliver surfaceCreated/surfaceChanged to it.
-          crate::dhlog::phase("boot: GameView missing after onCreate, constructing it by hand");
-          if let Some(ctor) = find(VIEW, "<init>") {
-              let view = vm.alloc_instance(VIEW);
-              match vm.run_method(
-                  ctor,
-                  vec![VmValue::Object(view), VmValue::Object(activity), VmValue::Null],
-              ) {
-                  Ok(_) => {
-                      vm.run_activity_lifecycle(activity, width, height);
-                      return Ok(view);
-                  }
-                  Err(error) => {
-                      crate::dhlog::app_log("e", &format!("GameView.<init> failed: {error}"));
-                      note = format!("{note}; GameView.<init> failed: {error}");
+          let mut notes: Vec<String> = Vec::new();
+          for game in &candidates {
+              let short = game.trim_start_matches('L').trim_end_matches(';').rsplit('/').next().unwrap_or(game).to_owned();
+              crate::dhlog::phase(&format!("boot: launcher has nothing drawable, starting in-game activity {short}"));
+              let on_create = match find(game, "onCreate") {
+                  Some(index) => index,
+                  None => continue,
+              };
+              let activity = vm.alloc_instance(game.clone());
+              if let Some(init) = find(game, "<init>") {
+                  if let Err(error) = vm.run_method(init, vec![VmValue::Object(activity)]) {
+                      crate::dhlog::app_log("e", &format!("{short}.<init> failed: {error}"));
+                      notes.push(format!("{short}.<init> failed: {error}"));
                   }
               }
-          } else {
-              note = format!("{note}; GameView.<init> is not in this dex");
+              // DH_TOWER_BOOT2: a failing onCreate is not fatal. The view usually already exists when it fails.
+              if let Err(error) = vm.run_method(on_create, vec![VmValue::Object(activity), VmValue::Null]) {
+                  let note = format!("{short}.onCreate failed: {error}");
+                  crate::dhlog::app_log("e", &note);
+                  crate::dhlog::set_cause(note.clone());
+                  notes.push(note);
+              }
+              vm.framework.surface_size = (width, height);
+              vm.run_activity_lifecycle(activity, width, height);
+              if let Some(view) = vm.find_instance_by_class(TOWER_VIEW) {
+                  return Ok(view);
+              }
+              // Generic GLSurfaceView / Canvas games: whatever the activity just set up that has onDrawFrame/onDraw/render.
+              if let Some(view) = vm.find_drawable_instance() {
+                  return Ok(view);
+              }
+              if let Some(view) = vm.find_instance_by_class("Landroid/opengl/GLSurfaceView;") {
+                  return Ok(view);
+              }
+              notes.push(format!("{short}: onCreate ran but no drawable view or renderer appeared"));
           }
-          Err(if note.is_empty() { "GameView was never created".to_owned() } else { note })
+          // Tower Raiders only: build the GameView by hand (GameView(Context, AttributeSet)).
+          if find(TOWER_GAME, "onCreate").is_some() {
+              crate::dhlog::phase("boot: GameView missing after onCreate, constructing it by hand");
+              if let Some(ctor) = find(TOWER_VIEW, "<init>") {
+                  let activity = vm.alloc_instance(TOWER_GAME);
+                  let view = vm.alloc_instance(TOWER_VIEW);
+                  match vm.run_method(ctor, vec![VmValue::Object(view), VmValue::Object(activity), VmValue::Null]) {
+                      Ok(_) => {
+                          vm.run_activity_lifecycle(activity, width, height);
+                          return Ok(view);
+                      }
+                      Err(error) => notes.push(format!("GameView.<init> failed: {error}")),
+                  }
+              }
+          }
+          Err(notes.join("; "))
       }
       '''
       open(p, "w", encoding="utf-8").write(s)
       print("tower boot2 patched")
       __DH_PY_TOWER2__
       python3 /tmp/tower_fix2.py
+
+   - name: Replica Island (GLSurfaceView game) - create the custom GLSurfaceView that res/layout/main.xml declares (R.id.glsurfaceview)
+     run: |
+      set -e
+      cat > /tmp/replica_fix.py <<'__DH_PY_REPLICA__'
+      # Replica Island (com.replica.replicaisland): launcher MainMenuActivity is only an XML menu, the game is AndouKun, which does
+      # setContentView(R.layout.main) and findViewById(R.id.glsurfaceview). main.xml declares that view as
+      # <view class="com.replica.replicaisland.GLSurfaceView"> (the game's own copy of GLSurfaceView), which the framework shim
+      # cannot inflate, so findViewById returned a plain stub view and AndouKun.onCreate died. Build it by hand, like GameView
+      # for Tower Raiders. R.id.glsurfaceview = 0x7f09000e (resources.arsc of the APK).
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_REPLICA_ISLAND" in s:
+          print("replica island already patched")
+          sys.exit(0)
+      anchor = "// DH_TOWER_RAIDERS: R.id.gameview (0x7f080018)"
+      if s.count(anchor) != 1:
+          sys.exit("anchor missing or ambiguous (%d): findViewById tower block" % s.count(anchor))
+      block = """// DH_REPLICA_ISLAND: R.id.glsurfaceview (0x7f09000e) is the game's own GLSurfaceView declared in res/layout/main.xml.
+                    if id == 0x7f09_000e {
+                        if let Some(existing) = self.object_field_object(activity, "ri_glview") {
+                            return Ok(Value::Object(existing));
+                        }
+                        const RI_GLVIEW: &str = "Lcom/replica/replicaisland/GLSurfaceView;";
+                        if self.dex.methods.iter().any(|method| method.class_name == RI_GLVIEW) {
+                            let gl_view = self.alloc_instance(RI_GLVIEW);
+                            self.set_object_field(activity, "ri_glview", Value::Object(gl_view));
+                            self.set_object_field(gl_view, "view_id", Value::Int(id));
+                            let constructor = self
+                                .dex
+                                .methods
+                                .iter()
+                                .position(|method| {
+                                    method.class_name == RI_GLVIEW
+                                        && method.name == "<init>"
+                                        && method.prototype.contains("AttributeSet")
+                                })
+                                .or_else(|| {
+                                    self.dex.methods.iter().position(|method| {
+                                        method.class_name == RI_GLVIEW && method.name == "<init>"
+                                    })
+                                });
+                            if let Some(constructor) = constructor {
+                                self.run_method(
+                                    constructor,
+                                    vec![Value::Object(gl_view), Value::Object(activity), Value::Null],
+                                )?;
+                            }
+                            return Ok(Value::Object(gl_view));
+                        }
+                    }
+                    """
+      s = s.replace(anchor, block + anchor, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("replica island findViewById patched")
+      __DH_PY_REPLICA__
+      python3 /tmp/replica_fix.py
 
    - name: java.util.Stack/Queue/Deque support (fixes Queue.isEmpty not implemented in Tower Raiders draw thread)
      run: |
