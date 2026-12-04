@@ -3957,6 +3957,47 @@ jobs:
       __DH_PY_TOUCHNULL__
       python3 /tmp/touchnull_fix.py
 
+   - name: invoke-virtual/range and invoke-interface/range dispatch on the receiver's class (fixes OnTower not implemented)
+     run: |
+      set -e
+      cat > /tmp/range_fix.py <<'__DH_PY_RANGE__'
+      # invoke-virtual/range (0x74) and invoke-interface/range (0x78) never did virtual dispatch: they always called the method the
+      # instruction referenced. Calls with more than 5 argument registers use the /range form (Tower Raiders Loader$TowerClassHandler.OnTower
+      # has 19 parameters), so the abstract base method was called and failed with "Ljava/lang/Object;->OnTower is not implemented".
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      old = """                    let args = (0..count)
+                              .map(|offset| get_register(&registers, first + offset, pc, opcode))
+                              .collect::<Result<Vec<_>, _>>()?;
+                          pending_result = self.call_method(method_index, args)?;
+                          pc += 3;"""
+      new = """                    let args = (0..count)
+                              .map(|offset| get_register(&registers, first + offset, pc, opcode))
+                              .collect::<Result<Vec<_>, _>>()?;
+                          // DH_RANGE_VIRTUAL: virtual/interface calls resolve against the receiver's class, like 0x6e/0x72
+                          let target = if opcode == 0x74 || opcode == 0x78 {
+                              args.first()
+                                  .and_then(|value| match value {
+                                      Value::Object(id) => Some(*id),
+                                      _ => None,
+                                  })
+                                  .and_then(|object| self.instance_method_index(object, method_index))
+                                  .unwrap_or(method_index)
+                          } else {
+                              method_index
+                          };
+                          pending_result = self.call_method(target, args)?;
+                          pc += 3;"""
+      if "DH_RANGE_VIRTUAL" in s:
+          print("range virtual already patched"); sys.exit(0)
+      if s.count(old) != 1:
+          sys.exit("anchor missing or ambiguous (%d): invoke range" % s.count(old))
+      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+      print("range virtual patched")
+      __DH_PY_RANGE__
+      python3 /tmp/range_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
