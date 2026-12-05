@@ -5289,6 +5289,224 @@ jobs:
       __DH_PY_DIALOG__
       python3 /tmp/dialog_fix.py
 
+   - name: AudioManager shim (Tower Raiders SoundManager.playSound called getStreamVolume -> Dalvik VM error -> black screen right after the first tower fired)
+     run: |
+      set -e
+      cat > /tmp/audiomgr_fix.py <<'__DH_PY_AUDIOMGR__'
+      import sys
+      p = 'src/vm.rs'
+      s = open(p, encoding='utf-8').read()
+      if 'AudioManager no-audio shim' in s:
+          print('AudioManager already patched'); sys.exit(0)
+      a = '        if class_name == "Landroid/media/SoundPool;" {\n'
+      lines = [
+          '        if class_name == "Landroid/media/AudioManager;" {',
+          '            // AudioManager no-audio shim: fixed volumes, no focus handling, everything else is a no-op',
+          '            return match method_name {',
+          '                "getStreamVolume" => Ok(Value::Int(7)),',
+          '                "getStreamMaxVolume" => Ok(Value::Int(15)),',
+          '                "getRingerMode" => Ok(Value::Int(2)),',
+          '                "getMode" => Ok(Value::Int(0)),',
+          '                "isMusicActive" | "isSpeakerphoneOn" | "isBluetoothA2dpOn" | "isWiredHeadsetOn" | "isMicrophoneMute" => Ok(Value::Int(0)),',
+          '                "requestAudioFocus" | "abandonAudioFocus" => Ok(Value::Int(1)),',
+          '                _ => Ok(Value::Void),',
+          '            };',
+          '        }',
+      ]
+      b = '\n'.join(lines) + '\n'
+      if s.count(a) != 1:
+          sys.exit('anchor missing or ambiguous (%d): SoundPool handler' % s.count(a))
+      s = s.replace(a, b + a, 1)
+      open(p, 'w', encoding='utf-8').write(s)
+      print('patched AudioManager shim')
+      __DH_PY_AUDIOMGR__
+      python3 /tmp/audiomgr_fix.py
+
+   - name: Log cleanup (drop per-frame draw TRACE spam, rate-limit repeats, log each distinct on-screen text once, rotate big logs, 6 MB cap)
+     run: |
+      set -e
+      cat > /tmp/logfilter_fix.py <<'__DH_PY_LOGFILTER__'
+      import sys
+      p = 'src/dhlog.rs'
+      s = open(p, encoding='utf-8').read()
+      if 'DH_LOGFILTER' in s:
+          print('log filter already patched'); sys.exit(0)
+      FILTER = r'''
+      // DH_LOGFILTER: keeps donuthle.log readable. Per-frame draw TRACE lines are dropped, every distinct on-screen text is
+      // logged once (TEXT-SEEN), repeated lines are rate-limited with a "[+N similar lines suppressed]" note, errors always get through.
+      #[derive(Default)]
+      struct DhLogFilter {
+          keys: HashMap<String, (u64, u64, u64)>, // seen, last printed (ms), suppressed since the last printed one
+          texts: std::collections::HashSet<String>,
+          bytes: u64,
+          capped: bool,
+          table: bool,
+      }
+
+      static DH_FILTER: Mutex<Option<DhLogFilter>> = Mutex::new(None);
+
+      const DH_LOG_CAP_BYTES: u64 = 6 * 1024 * 1024;
+
+      // (line prefix, lines logged before rate limiting, then one line per this many ms; u64::MAX = never again)
+      const DH_RULES: &[(&str, u64, u64)] = &[
+          ("TRACE drawBitmap", 0, u64::MAX),
+          ("DRAW-SUMMARY", 1, 120_000),
+          ("thread slice #", 2, 60_000),
+          ("frame ", 3, 120_000),
+          ("PIXELS tick", 2, 120_000),
+          ("tickGPU #", 2, 120_000),
+          ("runner:", 2, 60_000),
+          ("ALIVE t=", 2, 30_000),
+          ("NATIVE-UI: widget", 3, 60_000),
+          ("EMPTY-TEXT", 2, 60_000),
+          ("NEW-STRING", 12, 300_000),
+          ("STRING-FORMAT", 12, 300_000),
+          ("ID-OK", 12, 300_000),
+          ("view focus", 5, 60_000),
+      ];
+
+      fn dh_is_important(msg: &str) -> bool {
+          let l = msg.to_ascii_lowercase();
+          l.contains("failed")
+              || l.contains("panic")
+              || l.contains("not implemented")
+              || l.contains("unsupported")
+              || l.contains("timed out")
+              || l.contains("exception")
+              || l.contains("error:")
+      }
+
+      fn dh_log_filter(msg: &str, now: u64) -> Option<String> {
+          let mut guard = match DH_FILTER.try_lock() {
+              Ok(guard) => guard,
+              Err(_) => return Some(msg.to_owned()),
+          };
+          let st = guard.get_or_insert_with(DhLogFilter::default);
+
+          // touches: only finger down / up, never the move events
+          if msg.starts_with("touch #") {
+              if msg.contains("action=2") {
+                  return None;
+              }
+              return Some(msg.replace(" -> handled by the VM", ""));
+          }
+          // the table that follows DRAW-SUMMARY is printed one row per line
+          if msg.starts_with("  res/") {
+              return if st.table { Some(msg.to_owned()) } else { None };
+          }
+          // every distinct text the game draws (tutorial lines, "Level complete", ...) once; pure numbers are skipped
+          if msg.starts_with("TRACE drawText") {
+              let text = msg
+                  .splitn(2, ": ")
+                  .nth(1)
+                  .and_then(|rest| rest.split(" at (").next())
+                  .unwrap_or("");
+              let plain = text.trim_matches('"');
+              if plain.is_empty() || plain.chars().all(|c| c.is_ascii_digit() || c == ' ' || c == ':' || c == '.') {
+                  return None;
+              }
+              if st.texts.len() >= 400 || !st.texts.insert(text.to_owned()) {
+                  return None;
+              }
+              return Some(format!("TEXT-SEEN: {text}"));
+          }
+
+          let rule = DH_RULES.iter().find(|r| msg.starts_with(r.0));
+          let important = rule.is_none() && dh_is_important(msg);
+          let (key, first, every): (String, u64, u64) = match rule {
+              Some(r) => (r.0.to_owned(), r.1, r.2),
+              None => {
+                  let k: String = msg
+                      .chars()
+                      .take(60)
+                      .map(|c| if c.is_ascii_digit() { '#' } else { c })
+                      .collect();
+                  if important {
+                      (k, 10, 30_000)
+                  } else {
+                      (k, 40, 60_000)
+                  }
+              }
+          };
+          // a slow game (fewer than 60 frames in 5 s) is always reported
+          let stalled = msg.starts_with("ALIVE t=")
+              && msg
+                  .split(": ")
+                  .nth(1)
+                  .and_then(|r| r.split(' ').next())
+                  .and_then(|n| n.parse::<u64>().ok())
+                  .map(|n| n < 60)
+                  .unwrap_or(false);
+          let is_summary = msg.starts_with("DRAW-SUMMARY");
+
+          let suppressed = {
+              let entry = st.keys.entry(key).or_insert((0, 0, 0));
+              entry.0 += 1;
+              let allowed = stalled || entry.0 <= first || (every != u64::MAX && now.saturating_sub(entry.1) >= every);
+              if !allowed {
+                  entry.2 += 1;
+                  if is_summary {
+                      st.table = false;
+                  }
+                  return None;
+              }
+              entry.1 = now;
+              std::mem::take(&mut entry.2)
+          };
+          if is_summary {
+              st.table = true;
+          }
+
+          st.bytes += msg.len() as u64 + 12;
+          if st.bytes > DH_LOG_CAP_BYTES && !important {
+              if st.capped {
+                  return None;
+              }
+              st.capped = true;
+              return Some("LOG SIZE CAP (6 MB) reached: from here on only errors and failures are logged".to_owned());
+          }
+
+          let mut out = if msg.starts_with("thread slice #") || msg.starts_with("frame ") {
+              let two: Vec<&str> = msg.lines().take(2).collect();
+              two.join("\n")
+          } else {
+              msg.to_owned()
+          };
+          let limit = if msg.starts_with("thread slice #") { 700 } else { 1500 };
+          if out.chars().count() > limit {
+              out = out.chars().take(limit).collect::<String>() + " ...[cut]";
+          }
+          if suppressed > 0 {
+              out.push_str(&format!("  [+{suppressed} similar lines suppressed]"));
+          }
+          if msg.starts_with("ALIVE t=") {
+              let mut noisy: Vec<(&String, u64)> = st.keys.iter().map(|(k, v)| (k, v.0)).filter(|(_, n)| *n > 40).collect();
+              noisy.sort_by(|a, b| b.1.cmp(&a.1));
+              let top: Vec<String> = noisy.iter().take(3).map(|(k, n)| format!("{k} x{n}")).collect();
+              if !top.is_empty() {
+                  out.push_str(&format!("  | noisiest log keys: {}", top.join(", ")));
+              }
+          }
+          Some(out)
+      }
+
+      '''
+      def swap(old, new):
+          global s
+          if s.count(old) != 1:
+              sys.exit('anchor missing or ambiguous (%d): %s' % (s.count(old), old[:60]))
+          s = s.replace(old, new, 1)
+      swap('fn write_line(msg: &str, blocking: bool) {\n    let t = now_ms();\n',
+           FILTER.lstrip('\n') + 'fn write_line(msg: &str, blocking: bool) {\n    let t = now_ms();\n    let filtered = dh_log_filter(msg, t);\n    let msg: &str = match filtered.as_deref() {\n        Some(m) => m,\n        None => return,\n    };\n')
+      swap('    let Ok(file) = OpenOptions::new().create(true).append(true).open(path) else {\n',
+           '    if let Ok(meta) = std::fs::metadata(path) {\n        if meta.len() > 3 * 1024 * 1024 {\n            let _ = std::fs::rename(path, format!("{path}.old"));\n        }\n    }\n    let Ok(file) = OpenOptions::new().create(true).append(true).open(path) else {\n')
+      swap('    write_line("log opened", true);\n',
+           '    write_line("===== new session: log opened (appended across runs; a log over 3 MB is rotated to donuthle.log.old) =====", true);\n    write_line("log filter: draw TRACE dropped, distinct on-screen texts logged once as TEXT-SEEN, repeats rate-limited with a [+N similar lines suppressed] note, 6 MB cap", true);\n')
+      open(p, 'w', encoding='utf-8').write(s)
+      print('patched dhlog.rs log filter')
+      __DH_PY_LOGFILTER__
+      python3 /tmp/logfilter_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
