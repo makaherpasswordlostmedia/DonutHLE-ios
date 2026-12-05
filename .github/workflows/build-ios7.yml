@@ -5262,13 +5262,29 @@ jobs:
           ("dh_dialog: None", "            dh_native_cause: false,\n",
            "            dh_native_cause: false,\n            dh_dialog: None,\n            dh_dlg_defs: HashMap::new(),\n"),
           ("DH_DIALOG_METHODS", NATIVE_NOTE, DIALOG_METHODS + NATIVE_NOTE),
-          ("DH_DIALOG_CALLS", "        // DH_PLAYERS: stateful native widgets (the receiver is args[0])\n",
-           DIALOG_CALLS + "        // DH_PLAYERS: stateful native widgets (the receiver is args[0])\n"),
           ("DH_DIALOG_TOUCH", "        let result = self.dispatch_touch_inner(view, action, x, y);\n",
            "        // DH_DIALOG_TOUCH\n        let result = if self.dh_dialog_touch(action, x, y) {\n            Ok(Value::Int(1))\n        } else {\n            self.dispatch_touch_inner(view, action, x, y)\n        };\n"),
           ("DH_DIALOG_DRAW", "        self.dispatch_surface_events();\n        self.run_thread_slices();\n        self.frame_mode = false;\n        Ok(Value::Void)\n",
            "        self.dispatch_surface_events();\n        self.run_thread_slices();\n        self.dh_draw_dialog(); // DH_DIALOG_DRAW\n        self.frame_mode = false;\n        Ok(Value::Void)\n"),
       ])
+
+      # DH_DIALOG_CALLS has to sit BEFORE the generic `Context || starts_with("Landroid/app/")` arm of dispatch_framework.
+      # android.app.Dialog matches that arm, which swallowed setContentView(int) (so the layout stayed 0x0 -> "0 visible
+      # button(s)") and answered findViewById with a fresh View every call (so no button/price widget was ever remembered).
+      def insert_dialog_calls(path):
+          s = open(path, encoding="utf-8").read()
+          if "DH_DIALOG_CALLS" in s:
+              print(path, "DH_DIALOG_CALLS already patched")
+              return
+          anchor = '        if class_name == "Landroid/content/Context;" || class_name.starts_with("Landroid/app/") {\n'
+          i = s.find(anchor)
+          if i < 0:
+              sys.exit("anchor for DH_DIALOG_CALLS not found in " + path)
+          s = s[:i] + DIALOG_CALLS + s[i:]
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "DH_DIALOG_CALLS patched (before the generic android.app arm)")
+
+      insert_dialog_calls("src/vm.rs")
 
       __DH_PY_DIALOG__
       python3 /tmp/dialog_fix.py
