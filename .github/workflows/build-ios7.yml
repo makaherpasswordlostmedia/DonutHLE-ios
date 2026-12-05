@@ -4961,6 +4961,318 @@ jobs:
       __DH_PY_FORMAT__
       python3 /tmp/format_fix.py
 
+   - name: Native Dialog support (Tower Raiders tower build/status/pause/victory menus are android.app.Dialog - draw their buttons and route taps)
+     run: |
+      set -e
+      cat > /tmp/dialog_fix.py <<'__DH_PY_DIALOG__'
+      # Tower Raiders: the tower build / status / pause / victory / defeat menus are native android.app.Dialog windows made of
+      # ImageButtons + TextViews (res/layout/tower_build.xml ...). DonutHLE did not model Dialog at all (every call was ignored,
+      # findViewById returned a fresh View each time), so the menu was never visible and no tower could be picked.
+      # DH_DIALOG: model Dialog (layout, cached widgets, show/dismiss/isShowing), draw its visible buttons as an overlay at the end
+      # of every frame (opaque panel, name + price) and route taps to the buttons' OnClickListener.
+      import sys
+      def patch(path, edits):
+          s = open(path, encoding="utf-8").read()
+          for marker, old, new in edits:
+              if marker in s:
+                  print(path, marker, "already patched"); continue
+              if s.count(old) != 1:
+                  sys.exit("anchor missing or ambiguous (%d) in %s: %s" % (s.count(old), path, marker))
+              s = s.replace(old, new, 1)
+              print(path, marker, "patched")
+          open(path, "w", encoding="utf-8").write(s)
+
+      patch("src/axml_pull.rs", [("DH_RES_NAME",
+      '''/// APK path of a compiled xml resource, e.g. 0x7f060003 -> res/xml/level1.xml
+      ''',
+      '''// DH_RES_NAME
+      pub fn resource_name(id: u32) -> Option<(String, String)> {
+          registry().lock().ok()?.by_id.get(&id).cloned()
+      }
+
+      /// APK path of a compiled xml resource, e.g. 0x7f060003 -> res/xml/level1.xml
+      ''')])
+
+      DIALOG_CALLS = '''        // DH_DIALOG_CALLS: android.app.Dialog + the widgets found in it
+              if class_name == "Landroid/app/Dialog;" {
+                  if let Some(Value::Object(dialog)) = args.first() {
+                      let dialog = *dialog;
+                      match method_name {
+                          "setContentView" => {
+                              if let Some(Value::Int(layout)) = args.get(1) {
+                                  self.set_object_field(dialog, "dh_layout", Value::Int(*layout));
+                              }
+                              return Ok(Value::Void);
+                          }
+                          "findViewById" => {
+                              let id = int_arg(args, 1)?;
+                              let key = format!("dh_view_{id}");
+                              if let Some(existing) = self.object_field_object(dialog, &key) {
+                                  return Ok(Value::Object(existing));
+                              }
+                              let view = self.alloc_instance("Landroid/view/View;");
+                              self.set_object_field(view, "view_id", Value::Int(id));
+                              self.set_object_field(view, "dh_dlg", Value::Int(1));
+                              self.set_object_field(dialog, &key, Value::Object(view));
+                              return Ok(Value::Object(view));
+                          }
+                          "setOnDismissListener" => {
+                              match args.get(1) {
+                                  Some(Value::Object(listener)) => self.set_object_field(dialog, "dh_dismiss", Value::Object(*listener)),
+                                  _ => self.set_object_field(dialog, "dh_dismiss", Value::Null),
+                              }
+                              return Ok(Value::Void);
+                          }
+                          "show" => {
+                              self.dh_dialog_show(dialog);
+                              return Ok(Value::Void);
+                          }
+                          "dismiss" | "cancel" | "hide" => {
+                              self.dh_dialog_close(dialog);
+                              return Ok(Value::Void);
+                          }
+                          "isShowing" => {
+                              return Ok(Value::Int(self.object_field_int(dialog, "dh_shown").unwrap_or(0)));
+                          }
+                          _ => {}
+                      }
+                  }
+              }
+              if (class_name.starts_with("Landroid/widget/") || class_name.starts_with("Landroid/view/"))
+                  && matches!(method_name, "setVisibility" | "setEnabled")
+              {
+                  if let Some(Value::Object(view)) = args.first() {
+                      let view = *view;
+                      if self.object_field_int(view, "dh_dlg").is_some() {
+                          let key = if method_name == "setVisibility" { "dh_vis" } else { "dh_enabled" };
+                          if let Some(Value::Int(value)) = args.get(1) {
+                              self.set_object_field(view, key, Value::Int(*value));
+                          }
+                          return Ok(Value::Void);
+                      }
+                  }
+              }
+      '''
+      DIALOG_METHODS = '''    // DH_DIALOG_METHODS
+          fn dh_dialog_show(&mut self, dialog: ObjectId) {
+              self.set_object_field(dialog, "dh_shown", Value::Int(1));
+              self.dh_dialog = Some(dialog);
+              let layout = self.object_field_int(dialog, "dh_layout").unwrap_or(0) as u32;
+              let name = crate::axml_pull::resource_name(layout).map(|(_, n)| n).unwrap_or_default();
+              let cells = self.dh_dialog_cells(dialog);
+              crate::dhlog::log(&format!(
+                  "DIALOG: show layout 0x{:x} ({}) -> {} visible button(s) with a click handler, drawn by DonutHLE: {:?}",
+                  layout,
+                  name,
+                  cells.len(),
+                  cells.iter().map(|c| format!("{}/{}", c.3, c.4)).collect::<Vec<_>>()
+              ));
+          }
+
+          fn dh_dialog_close(&mut self, dialog: ObjectId) {
+              let was_open = self.object_field_int(dialog, "dh_shown").unwrap_or(0) != 0;
+              self.set_object_field(dialog, "dh_shown", Value::Int(0));
+              if self.dh_dialog == Some(dialog) {
+                  self.dh_dialog = None;
+              }
+              if was_open {
+                  crate::dhlog::log("DIALOG: dismissed");
+                  if let Some(listener) = self.object_field_object(dialog, "dh_dismiss") {
+                      if let Err(error) = self.run_instance_method(listener, "onDismiss", vec![Value::Object(dialog)]) {
+                          crate::dhlog::app_log("e", &format!("Dialog onDismiss failed: {error}"));
+                      }
+                  }
+              }
+          }
+
+          /// (button id, name text, price view id, icon name) of every ImageButton/Button of a layout, in document order.
+          fn dh_parse_dialog_layout(&self, layout: u32) -> Vec<(i32, String, i32, String)> {
+              let mut defs = Vec::new();
+              let Some((_, name)) = crate::axml_pull::resource_name(layout) else {
+                  return defs;
+              };
+              let path = format!("res/layout/{name}.xml");
+              let Some(bytes) = self.framework.assets.as_ref().and_then(|assets| assets.read(&path)) else {
+                  return defs;
+              };
+              let Some(events) = crate::axml_pull::parse(&bytes) else {
+                  return defs;
+              };
+              let mut pending: Vec<(String, i32)> = Vec::new();
+              for event in events.iter().filter(|event| event.kind == 2) {
+                  let attr = |wanted: &str| event.attrs.iter().find(|a| a.name == wanted);
+                  let id = attr("id").map(|a| a.data as i32).unwrap_or(0);
+                  match event.name.as_str() {
+                      "TextView" => {
+                          let text = match attr("text") {
+                              Some(a) if a.raw.is_some() => a.raw.clone().unwrap_or_default(),
+                              Some(a) => match self.framework.resources.get(a.data) {
+                                  Some(crate::framework::Value::String(s)) => s.clone(),
+                                  _ => String::new(),
+                              },
+                              None => String::new(),
+                          };
+                          pending.push((text, id));
+                      }
+                      "ImageButton" | "Button" => {
+                          let icon = attr("src")
+                              .and_then(|a| crate::axml_pull::resource_name(a.data))
+                              .map(|(_, n)| n.replace('_', " "))
+                              .unwrap_or_default();
+                          let name_text = pending.first().map(|p| p.0.clone()).unwrap_or_default();
+                          let price_id = pending.get(1).map(|p| p.1).unwrap_or(0);
+                          defs.push((id, name_text, price_id, icon));
+                          pending.clear();
+                      }
+                      _ => {}
+                  }
+              }
+              defs
+          }
+
+          /// Visible buttons of the dialog that have a click handler: (view, listener, enabled, name, price, [x, y, w, h] in 480x320 game space).
+          fn dh_dialog_cells(&mut self, dialog: ObjectId) -> Vec<(ObjectId, ObjectId, bool, String, String, [f32; 4])> {
+              let layout = self.object_field_int(dialog, "dh_layout").unwrap_or(0) as u32;
+              if layout == 0 {
+                  return Vec::new();
+              }
+              if !self.dh_dlg_defs.contains_key(&layout) {
+                  let defs = self.dh_parse_dialog_layout(layout);
+                  self.dh_dlg_defs.insert(layout, defs);
+              }
+              let defs = self.dh_dlg_defs.get(&layout).cloned().unwrap_or_default();
+              let mut cells = Vec::new();
+              for (button_id, name, price_id, icon) in defs {
+                  let Some(view) = self.object_field_object(dialog, &format!("dh_view_{button_id}")) else {
+                      continue;
+                  };
+                  let Some(listener) = self.dh_click_listeners.iter().find(|(v, _)| *v == view).map(|(_, l)| *l) else {
+                      continue;
+                  };
+                  if self.object_field_int(view, "dh_vis").unwrap_or(0) != 0 {
+                      continue;
+                  }
+                  let enabled = self.object_field_int(view, "dh_enabled").unwrap_or(1) != 0;
+                  let price = self
+                      .object_field_object(dialog, &format!("dh_view_{price_id}"))
+                      .and_then(|v| self.object_field_string(v, "dh_text"))
+                      .unwrap_or_default();
+                  let label = if name.is_empty() { icon } else { name };
+                  cells.push((view, listener, enabled, label, price, [0.0f32; 4]));
+              }
+              let count = cells.len();
+              let cols = count.min(4).max(1);
+              let rows = (count + cols - 1) / cols;
+              let (cell_w, cell_h, gap) = (104.0f32, 52.0f32, 6.0f32);
+              let total_w = cols as f32 * cell_w + (cols as f32 - 1.0) * gap;
+              let total_h = rows as f32 * cell_h + (rows as f32 - 1.0) * gap;
+              let x0 = (480.0 - total_w) / 2.0;
+              let y0 = (320.0 - total_h) / 2.0;
+              for (index, cell) in cells.iter_mut().enumerate() {
+                  let (col, row) = (index % cols, index / cols);
+                  cell.5 = [x0 + col as f32 * (cell_w + gap), y0 + row as f32 * (cell_h + gap), cell_w, cell_h];
+              }
+              cells
+          }
+
+          /// Draws the open dialog's buttons on top of the finished game frame (opaque, so repeating it every tick is harmless).
+          fn dh_draw_dialog(&mut self) {
+              let Some(dialog) = self.dh_dialog else {
+                  return;
+              };
+              if self.object_field_int(dialog, "dh_shown").unwrap_or(0) == 0 {
+                  return;
+              }
+              let cells = self.dh_dialog_cells(dialog);
+              if cells.is_empty() {
+                  return;
+              }
+              self.canvas_state = CanvasState::default();
+              self.canvas_stack.clear();
+              self.dh_apply_clip();
+              self.framework.gles.enable(crate::gles::BLEND);
+              self.framework
+                  .gles
+                  .blend_func(crate::gles::SRC_ALPHA, crate::gles::ONE_MINUS_SRC_ALPHA);
+              let (mut min_x, mut min_y, mut max_x, mut max_y) = (f32::MAX, f32::MAX, 0.0f32, 0.0f32);
+              for cell in &cells {
+                  let r = cell.5;
+                  min_x = min_x.min(r[0]);
+                  min_y = min_y.min(r[1]);
+                  max_x = max_x.max(r[0] + r[2]);
+                  max_y = max_y.max(r[1] + r[3]);
+              }
+              self.framework.gles.draw_quad_pixels(
+                  min_x - 10.0,
+                  min_y - 10.0,
+                  max_x - min_x + 20.0,
+                  max_y - min_y + 20.0,
+                  unpack_argb_color(0xFF202830),
+              );
+              for cell in &cells {
+                  let r = cell.5;
+                  let fill = if cell.2 { 0xFF3A6EA5u32 } else { 0xFF4A4A4Au32 };
+                  self.framework.gles.draw_quad_pixels(r[0], r[1], r[2], r[3], unpack_argb_color(0xFFFFFFFF));
+                  self.framework
+                      .gles
+                      .draw_quad_pixels(r[0] + 2.0, r[1] + 2.0, r[2] - 4.0, r[3] - 4.0, unpack_argb_color(fill));
+                  let label: String = cell.3.chars().take(12).collect();
+                  self.draw_text_glyphs(&label, r[0] + 6.0, r[1] + 22.0, 12.0, 0xFFFFFFFF);
+                  self.draw_text_glyphs(&cell.4, r[0] + 6.0, r[1] + 42.0, 12.0, 0xFFFFE066);
+              }
+          }
+
+          /// True when the tap was consumed by the open dialog (a tap on a button presses it, a tap outside closes the dialog).
+          fn dh_dialog_touch(&mut self, action: i32, x: f32, y: f32) -> bool {
+              let Some(dialog) = self.dh_dialog else {
+                  return false;
+              };
+              if self.object_field_int(dialog, "dh_shown").unwrap_or(0) == 0 {
+                  return false;
+              }
+              let cells = self.dh_dialog_cells(dialog);
+              if cells.is_empty() {
+                  return false;
+              }
+              if action != 1 {
+                  return true;
+              }
+              for cell in &cells {
+                  let r = cell.5;
+                  if x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3] {
+                      crate::dhlog::log(&format!("DIALOG: tap ({:.0},{:.0}) on button {:?} enabled={}", x, y, cell.3, cell.2));
+                      if cell.2 {
+                          if let Err(error) = self.run_instance_method(cell.1, "onClick", vec![Value::Object(cell.0)]) {
+                              crate::dhlog::app_log("e", &format!("Dialog button onClick failed: {error}"));
+                          }
+                      }
+                      return true;
+                  }
+              }
+              crate::dhlog::log(&format!("DIALOG: tap ({:.0},{:.0}) outside the buttons - closing", x, y));
+              self.dh_dialog_close(dialog);
+              true
+          }
+
+      '''
+      NATIVE_NOTE = "    fn dh_native_note(&mut self, text: String) {\n"
+      patch("src/vm.rs", [
+          ("dh_dialog: Option", "    dh_native_cause: bool,\n",
+           "    dh_native_cause: bool,\n    dh_dialog: Option<ObjectId>, // DH_DIALOG: the open android.app.Dialog\n    dh_dlg_defs: HashMap<u32, Vec<(i32, String, i32, String)>>, // DH_DIALOG: layout id -> buttons\n"),
+          ("dh_dialog: None", "            dh_native_cause: false,\n",
+           "            dh_native_cause: false,\n            dh_dialog: None,\n            dh_dlg_defs: HashMap::new(),\n"),
+          ("DH_DIALOG_METHODS", NATIVE_NOTE, DIALOG_METHODS + NATIVE_NOTE),
+          ("DH_DIALOG_CALLS", "        // DH_PLAYERS: stateful native widgets (the receiver is args[0])\n",
+           DIALOG_CALLS + "        // DH_PLAYERS: stateful native widgets (the receiver is args[0])\n"),
+          ("DH_DIALOG_TOUCH", "        let result = self.dispatch_touch_inner(view, action, x, y);\n",
+           "        // DH_DIALOG_TOUCH\n        let result = if self.dh_dialog_touch(action, x, y) {\n            Ok(Value::Int(1))\n        } else {\n            self.dispatch_touch_inner(view, action, x, y)\n        };\n"),
+          ("DH_DIALOG_DRAW", "        self.dispatch_surface_events();\n        self.run_thread_slices();\n        self.frame_mode = false;\n        Ok(Value::Void)\n",
+           "        self.dispatch_surface_events();\n        self.run_thread_slices();\n        self.dh_draw_dialog(); // DH_DIALOG_DRAW\n        self.frame_mode = false;\n        Ok(Value::Void)\n"),
+      ])
+
+      __DH_PY_DIALOG__
+      python3 /tmp/dialog_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
