@@ -4757,6 +4757,210 @@ jobs:
       __DH_PY_STRINIT__
       python3 /tmp/strinit_fix.py
 
+   - name: String.format (fixes Tower Raiders TowerGame.onCreate failed - SGValueTextBlock.setValue String.format not implemented)
+     run: |
+      set -e
+      cat > /tmp/format_fix.py <<'__DH_PY_FORMAT__'
+      # String.format(fmt, Object...) / String.format(Locale, fmt, Object...) was not implemented: TowerGame.onCreate died in SGValueTextBlock.setValue.
+      import sys
+      def patch(path, edits):
+          s = open(path, encoding="utf-8").read()
+          for marker, old, new in edits:
+              if marker in s:
+                  print(path, marker, "already patched"); continue
+              if s.count(old) != 1:
+                  sys.exit("anchor missing or ambiguous (%d) in %s: %s" % (s.count(old), path, marker))
+              s = s.replace(old, new, 1)
+              print(path, marker, "patched")
+          open(path, "w", encoding="utf-8").write(s)
+
+      BRANCH = '''                // DH_STRING_FORMAT
+                      "format" => {
+                          let mut items: Vec<Value> = args.to_vec();
+                          // String.format(Locale, fmt, ...) -> drop the Locale
+                          let is_text = |s: &Self, v: &Value| match v {
+                              Value::String(_) => true,
+                              Value::Object(id) => matches!(s.heap_object(*id), Some(HeapObject::String(_))),
+                              _ => false,
+                          };
+                          if items.len() >= 2 && !is_text(self, &items[0]) && is_text(self, &items[1]) {
+                              items.remove(0);
+                          }
+                          let fmt = value_of(items.first());
+                          let mut vals: Vec<Value> = Vec::new();
+                          for v in items.iter().skip(1) {
+                              if let Value::Object(id) = v {
+                                  if let Some(HeapObject::Array { values, .. }) = self.heap_object(*id) {
+                                      vals.extend(values.iter().cloned());
+                                      continue;
+                                  }
+                              }
+                              vals.push(v.clone());
+                          }
+                          let fmt_args: Vec<DhFmtArg> = vals
+                              .iter()
+                              .map(|v| {
+                                  let inner = match v {
+                                      Value::Object(id) => match self.heap_object(*id) {
+                                          Some(HeapObject::Boxed(b)) => b.clone(),
+                                          _ => v.clone(),
+                                      },
+                                      _ => v.clone(),
+                                  };
+                                  match inner {
+                                      Value::Int(i) => DhFmtArg::Int(i as i64),
+                                      Value::Long(i) => DhFmtArg::Int(i),
+                                      Value::Float(f) => DhFmtArg::Float(f as f64),
+                                      Value::Double(f) => DhFmtArg::Float(f),
+                                      other => DhFmtArg::Str(value_of(Some(&other))),
+                                  }
+                              })
+                              .collect();
+                          let text = dh_java_format(&fmt, &fmt_args);
+                          dh_log_limited("STRING-FORMAT", 15, format!("String.format({:?}, {} arg(s)) -> {:?}", fmt, fmt_args.len(), text));
+                          return Ok(Value::Object(self.alloc_string(text)));
+                      }
+      '''
+      ANCHOR = '''                "valueOf" => return Ok(Value::Object(self.alloc_string(value_of(args.first())))),
+      '''
+      HELPER = '''enum DhFmtArg {
+          Int(i64),
+          Float(f64),
+          Str(String),
+      }
+
+      // DH_STRING_FORMAT: java.util.Formatter subset (%d %s %f %x %X %c %b %n %%, flags - 0 + , space, width, precision, n$ index).
+      fn dh_java_format(fmt: &str, args: &[DhFmtArg]) -> String {
+          let chars: Vec<char> = fmt.chars().collect();
+          let mut out = String::new();
+          let mut next = 0usize;
+          let mut i = 0usize;
+          while i < chars.len() {
+              if chars[i] != '%' {
+                  out.push(chars[i]);
+                  i += 1;
+                  continue;
+              }
+              i += 1;
+              let mut spec = String::new();
+              while i < chars.len() && !chars[i].is_ascii_alphabetic() && chars[i] != '%' {
+                  spec.push(chars[i]);
+                  i += 1;
+              }
+              if i >= chars.len() {
+                  break;
+              }
+              let conv = chars[i];
+              i += 1;
+              if conv == '%' {
+                  out.push('%');
+                  continue;
+              }
+              if conv == 'n' {
+                  out.push('\\n');
+                  continue;
+              }
+              let mut index: Option<usize> = None;
+              if let Some((a, b)) = spec.split_once('$') {
+                  index = a.parse::<usize>().ok().map(|n| n.saturating_sub(1));
+                  spec = b.to_owned();
+              }
+              let (mut left, mut zero, mut plus, mut space, mut comma) = (false, false, false, false, false);
+              let mut rest = spec.as_str();
+              while let Some(c) = rest.chars().next() {
+                  match c {
+                      '-' => left = true,
+                      '0' => zero = true,
+                      '+' => plus = true,
+                      ' ' => space = true,
+                      ',' => comma = true,
+                      '#' | '(' => {}
+                      _ => break,
+                  }
+                  rest = &rest[1..];
+              }
+              let (w, p) = match rest.split_once('.') {
+                  Some((w, p)) => (w.parse::<usize>().unwrap_or(0), p.parse::<usize>().ok()),
+                  None => (rest.parse::<usize>().unwrap_or(0), None),
+              };
+              let arg = match index {
+                  Some(n) => args.get(n),
+                  None => {
+                      let a = args.get(next);
+                      next += 1;
+                      a
+                  }
+              };
+              let group = |digits: String| -> String {
+                  if !comma {
+                      return digits;
+                  }
+                  let (neg, d) = match digits.strip_prefix('-') {
+                      Some(d) => (true, d.to_owned()),
+                      None => (false, digits.clone()),
+                  };
+                  let (int, frac) = match d.split_once('.') {
+                      Some((a, b)) => (a.to_owned(), format!(".{b}")),
+                      None => (d.clone(), String::new()),
+                  };
+                  let mut g = String::new();
+                  for (k, ch) in int.chars().enumerate() {
+                      if k > 0 && (int.len() - k) % 3 == 0 {
+                          g.push(',');
+                      }
+                      g.push(ch);
+                  }
+                  format!("{}{}{}", if neg { "-" } else { "" }, g, frac)
+              };
+              let mut body = match (conv.to_ascii_lowercase(), arg) {
+                  ('d', Some(DhFmtArg::Int(v))) => group(v.to_string()),
+                  ('d', Some(DhFmtArg::Float(v))) => group(format!("{}", *v as i64)),
+                  ('x', Some(DhFmtArg::Int(v))) => format!("{:x}", *v as u32),
+                  ('f', Some(DhFmtArg::Float(v))) => group(format!("{:.*}", p.unwrap_or(6), v)),
+                  ('f', Some(DhFmtArg::Int(v))) => group(format!("{:.*}", p.unwrap_or(6), *v as f64)),
+                  ('c', Some(DhFmtArg::Int(v))) => char::from_u32(*v as u32).map(|c| c.to_string()).unwrap_or_default(),
+                  ('s', Some(DhFmtArg::Str(s))) => match p { Some(p) => s.chars().take(p).collect(), None => s.clone() },
+                  ('s', Some(DhFmtArg::Int(v))) => v.to_string(),
+                  ('s', Some(DhFmtArg::Float(v))) => v.to_string(),
+                  ('b', Some(_)) => "true".to_owned(),
+                  (_, None) => "null".to_owned(),
+                  (_, Some(DhFmtArg::Str(s))) => s.clone(),
+                  (_, Some(DhFmtArg::Int(v))) => v.to_string(),
+                  (_, Some(DhFmtArg::Float(v))) => v.to_string(),
+              };
+              if conv.is_ascii_uppercase() {
+                  body = body.to_uppercase();
+              }
+              if (plus || space) && matches!(conv.to_ascii_lowercase(), 'd' | 'f') && !body.starts_with('-') {
+                  body.insert(0, if plus { '+' } else { ' ' });
+              }
+              let len = body.chars().count();
+              if len < w {
+                  let pad = w - len;
+                  if left {
+                      body.push_str(&" ".repeat(pad));
+                  } else if zero && matches!(conv.to_ascii_lowercase(), 'd' | 'f' | 'x') {
+                      let sign = if body.starts_with('-') || body.starts_with('+') { body.remove(0).to_string() } else { String::new() };
+                      body = format!("{}{}{}", sign, "0".repeat(pad), body);
+                  } else {
+                      body = format!("{}{}", " ".repeat(pad), body);
+                  }
+              }
+              out.push_str(&body);
+          }
+          out
+      }
+
+      '''
+      HANCHOR = "fn dh_log_limited(kind: &str, limit: u32, msg: String) {\n"
+      patch("src/vm.rs", [
+          ("DH_STRING_FORMAT_BRANCH", ANCHOR, "                // DH_STRING_FORMAT_BRANCH\n" + BRANCH + ANCHOR),
+          ("DH_STRING_FORMAT_FN", HANCHOR, HELPER + HANCHOR),
+      ])
+
+      __DH_PY_FORMAT__
+      python3 /tmp/format_fix.py
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
