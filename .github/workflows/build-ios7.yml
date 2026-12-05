@@ -5119,9 +5119,29 @@ jobs:
                               .and_then(|a| crate::axml_pull::resource_name(a.data))
                               .map(|(_, n)| n.replace('_', " "))
                               .unwrap_or_default();
-                          let name_text = pending.first().map(|p| p.0.clone()).unwrap_or_default();
-                          let price_id = pending.get(1).map(|p| p.1).unwrap_or(0);
-                          defs.push((id, name_text, price_id, icon));
+                          if pending.len() == 1 && !pending[0].0.is_empty() {
+                              // message popup (victory / defeat / pause): the TextView is the message, the button gets its own label
+                              let own_text = match attr("text") {
+                                  Some(a) if a.raw.is_some() => a.raw.clone().unwrap_or_default(),
+                                  Some(a) => match self.framework.resources.get(a.data) {
+                                      Some(crate::framework::Value::String(s)) => s.clone(),
+                                      _ => String::new(),
+                                  },
+                                  None => String::new(),
+                              };
+                              let label = if !own_text.is_empty() {
+                                  own_text
+                              } else if !icon.is_empty() {
+                                  icon.clone()
+                              } else {
+                                  "Continue".to_owned()
+                              };
+                              defs.push((id, label, 0, format!("MSG|{}", pending[0].0)));
+                          } else {
+                              let name_text = pending.first().map(|p| p.0.clone()).unwrap_or_default();
+                              let price_id = pending.get(1).map(|p| p.1).unwrap_or(0);
+                              defs.push((id, name_text, price_id, icon));
+                          }
                           pending.clear();
                       }
                       _ => {}
@@ -5153,11 +5173,15 @@ jobs:
                       continue;
                   }
                   let enabled = self.object_field_int(view, "dh_enabled").unwrap_or(1) != 0;
-                  let price = self
-                      .object_field_object(dialog, &format!("dh_view_{price_id}"))
-                      .and_then(|v| self.object_field_string(v, "dh_text"))
-                      .unwrap_or_default();
-                  let label = if name.is_empty() { icon } else { name };
+                  let is_message = icon.starts_with("MSG|");
+                  let price = if is_message {
+                      icon.clone()
+                  } else {
+                      self.object_field_object(dialog, &format!("dh_view_{price_id}"))
+                          .and_then(|v| self.object_field_string(v, "dh_text"))
+                          .unwrap_or_default()
+                  };
+                  let label = if is_message || !name.is_empty() { name } else { icon };
                   cells.push((view, listener, enabled, label, price, [0.0f32; 4]));
               }
               let count = cells.len();
@@ -5218,7 +5242,12 @@ jobs:
                       .draw_quad_pixels(r[0] + 2.0, r[1] + 2.0, r[2] - 4.0, r[3] - 4.0, unpack_argb_color(fill));
                   let label: String = cell.3.chars().take(12).collect();
                   self.draw_text_glyphs(&label, r[0] + 6.0, r[1] + 22.0, 12.0, 0xFFFFFFFF);
-                  self.draw_text_glyphs(&cell.4, r[0] + 6.0, r[1] + 42.0, 12.0, 0xFFFFE066);
+                  if let Some(message) = cell.4.strip_prefix("MSG|") {
+                      self.framework.gles.draw_quad_pixels(0.0, min_y - 34.0, 480.0, 24.0, unpack_argb_color(0xFF202830));
+                      self.draw_text_glyphs(message, 8.0, min_y - 16.0, 12.0, 0xFFFFE066);
+                  } else {
+                      self.draw_text_glyphs(&cell.4, r[0] + 6.0, r[1] + 42.0, 12.0, 0xFFFFE066);
+                  }
               }
           }
 
@@ -5248,6 +5277,10 @@ jobs:
                       }
                       return true;
                   }
+              }
+              if cells.iter().any(|c| c.4.starts_with("MSG|")) {
+                  crate::dhlog::log(&format!("DIALOG: tap ({:.0},{:.0}) outside the button of a message popup - ignored, press its button", x, y));
+                  return true;
               }
               crate::dhlog::log(&format!("DIALOG: tap ({:.0},{:.0}) outside the buttons - closing", x, y));
               self.dh_dialog_close(dialog);
