@@ -2980,6 +2980,16 @@ jobs:
                       _ => Ok(Value::Void),
                   };
               }
+              // DH_CONTENT_VALUES: values handed to SQLiteDatabase.insert/update; the stub database discards them
+              if class_name == "Landroid/content/ContentValues;" {
+                  return match method_name {
+                      "size" => Ok(Value::Int(0)),
+                      "containsKey" => Ok(Value::Int(0)),
+                      "get" | "getAsString" | "getAsInteger" | "getAsLong" | "getAsDouble" | "getAsFloat" | "getAsShort"
+                      | "getAsByte" | "getAsBoolean" | "getAsByteArray" | "keySet" | "valueSet" => Ok(Value::Null),
+                      _ => Ok(Value::Void), // <init>, put, putAll, putNull, remove, clear
+                  };
+              }
               if class_name.starts_with("Landroid/database/") {
                   // empty cursor: no row to move to, always past the end
                   return match method_name {
