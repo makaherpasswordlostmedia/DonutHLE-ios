@@ -2939,6 +2939,69 @@ jobs:
       __DH_PY_VIBR__
       python3 /tmp/vibrator_fix.py
 
+   - name: SQLite shim (SQLiteOpenHelper.getWritableDatabase was not implemented - Google Analytics hit store killed Pixel Rain in onCreate)
+     run: |
+      set -e
+      cat > /tmp/sqlite_fix.py <<'__DH_PY_SQLITE__'
+      # Pixel Rain: "framework method Landroid/database/sqlite/SQLiteOpenHelper;->getWritableDatabase is not implemented
+      # ... PersistentHitStore.loadExistingSession ... GoogleAnalyticsTracker.start ... PixelRainActivity.onCreate".
+      # The analytics hit store only needs a database that accepts writes and always reads back empty, so this is an in-memory
+      # stub: SQLiteOpenHelper hands out a SQLiteDatabase, queries return an empty cursor, writes report success.
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_SQLITE_STUB" in s:
+          print("sqlite stub already patched"); sys.exit(0)
+      anchor = '        if class_name == "Landroid/os/Handler;" {'
+      if s.count(anchor) != 1:
+          sys.exit("anchor missing or ambiguous (%d): Handler" % s.count(anchor))
+      stub = '''        // DH_SQLITE_STUB: android.database.sqlite / android.database.Cursor as an empty in-memory database
+              if class_name == "Landroid/database/sqlite/SQLiteOpenHelper;" {
+                  return match method_name {
+                      "getWritableDatabase" | "getReadableDatabase" => Ok(Value::Object(
+                          self.alloc_instance("Landroid/database/sqlite/SQLiteDatabase;"),
+                      )),
+                      _ => Ok(Value::Void),
+                  };
+              }
+              if class_name == "Landroid/database/sqlite/SQLiteDatabase;" {
+                  return match method_name {
+                      "query" | "rawQuery" | "queryWithFactory" | "rawQueryWithFactory" => Ok(Value::Object(
+                          self.alloc_instance("Landroid/database/sqlite/SQLiteCursor;"),
+                      )),
+                      "insert" | "insertOrThrow" | "insertWithOnConflict" | "replace" | "replaceOrThrow" => {
+                          Ok(Value::Long(1))
+                      }
+                      "update" | "updateWithOnConflict" | "delete" => Ok(Value::Int(0)),
+                      "isOpen" => Ok(Value::Int(1)),
+                      "isReadOnly" | "inTransaction" | "isDbLockedByCurrentThread" => Ok(Value::Int(0)),
+                      "getVersion" | "getPageSize" => Ok(Value::Int(0)),
+                      "getMaximumSize" => Ok(Value::Long(0)),
+                      _ => Ok(Value::Void),
+                  };
+              }
+              if class_name.starts_with("Landroid/database/") {
+                  // empty cursor: no row to move to, always past the end
+                  return match method_name {
+                      "getCount" | "getPosition" | "getColumnCount" | "getInt" | "getShort" | "getColumnIndex"
+                      | "getColumnIndexOrThrow" => Ok(Value::Int(0)),
+                      "getLong" => Ok(Value::Long(0)),
+                      "getFloat" => Ok(Value::Float(0.0)),
+                      "getDouble" => Ok(Value::Double(0.0)),
+                      "getString" | "getColumnName" => Ok(Value::String(String::new())),
+                      "moveToFirst" | "moveToNext" | "moveToLast" | "moveToPrevious" | "moveToPosition" | "move"
+                      | "isClosed" | "isBeforeFirst" | "isFirst" | "isLast" | "isNull" => Ok(Value::Int(0)),
+                      "isAfterLast" => Ok(Value::Int(1)),
+                      _ => Ok(Value::Void),
+                  };
+              }
+      '''
+      s = s.replace(anchor, stub + anchor, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("sqlite stub patched")
+      __DH_PY_SQLITE__
+      python3 /tmp/sqlite_fix.py
+
    - name: Tower Raiders (Canvas/SurfaceView + XML menu) - boot TowerGame, inflate GameView, drive frames from its draw thread
      run: |
       set -e
