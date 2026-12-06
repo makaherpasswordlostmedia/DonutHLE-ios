@@ -6040,6 +6040,54 @@ jobs:
       __DH_PY_EXITFIX__
       python3 /tmp/exit_fix.py
 
+   - name: Pixel Rain support (URLEncoder/URLDecoder, AdMob no-op, javax GL10 bridge, java.nio buffers, Renderer surface callbacks)
+     run: |
+      set -e
+      base64 -d <<'__DH_EOF__' | xz -d > /tmp/pixelrain.patch
+      /Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4DR3C35dADIaSQnC+8bvKwYvJoOlapTRkTFzio9I2wKKlm0C7TbaeX1i+Z95tQJF5kHm
+      h/1JUVakIUF468OX9a62mxtYy3kXOT3XNITcBKnej4+R843r4kaWdF1bY+pMXaHaWrQvh/TE6ddmTm6rfzRdlVgdl/pWdmYT5Ums
+      yAD/GYYaAqFOrQAv54/2erJNNTAlnbUfnaOQWiEpzJaehQX4Y+CEz5f5ovxh0Uc3s3rfw7jwQI8cAGFuPPNq/TC+pBKnj9tfiFJF
+      j/U8eACsEtfaB9bYx4w9ZgVh6ZwQQhk18t/e1ku958eZajpFr5Sr/dLd1G7fYhzvKYruEMwKheuXfVx4M6LAysPzsqD7QBkrGZm6
+      t+E0ZF45cbC97Yss3KDd7n6ZalqsUXvi0rH5mCjg5AQJGo3Lz069VE4ym14ucuoo1gUr2lyBXQQxMiNs0I056VdWiezdXRkVP/hw
+      sPYqWQowhaSCbz2ONKaIMb3x8spM20vfZALEq6wE56LoqcLwc6I3rscQiANRDy/BYpRs0lhBVT/jbKfPytAyZEv2hkUKdw0a8MSb
+      LKgeAyLqCmIZSSjEXMhVFeWSQeiKCzK90b8oMKMlOR4YENlaa2vjGZXhcaevzC4NG/cmIuCp2B0Rt7JOhdPArex4NzSEMAJmntCd
+      Bn0Pic8teaWV6bOpt+L9nVX9robFFV6drXsKMowfSZt/jk6M+Hx7Y3hVxSnmbDiuUOPSUzo2aNEgmy3hztIeYVfAbxyBY7Kc5gZR
+      ttXL1fazpujXok7QQJ3mJMIzFT5PakZL/51/FC5LPVT49htCtOZTmWfMrWjB7hZ7qne1vT3hMkZHYFHGMPqXwu+4CrODVxK6ZfPF
+      I0DozR+kSXMZwmeckWRTvQ9bOMaH4Lr0LzIvUkLuG8HnBw3OEHPp72uJzJr31bvZcOfgjXRidqDJ+7DJpq1wP8jqrEbvNmu97m/J
+      c1LS7KO2OqLJJSb4V478/NhrEf/DkuibsTeYCXZVDDbkYGnt/GyYl2OvuurehuEyZTPK84x083JDhcKBh01eq8+imu81JBq7DjSt
+      4BihBUA42HTk5IUaWnPbt1K9RgWm3AVe0jXwjVR2FbQhVKdQmhV9D3bFwz/Zrop+PtjdoyW5zNi+iuXi93XlqsmLcys/rS2ZJDMn
+      XjBGzmyRLQ3rI0hHeXx3YbJqU1/gsLLgsNzy8ITK01dyTpWmIgYsUbO6TkXqLJq3RHBGMnN0crByQv08oOW5GiuQlrfu8NjxNuYc
+      x+VDre1TRgVMKJdbPT1CEWcT+89hFi7y9LO9h7J0v8VdmTUrH/nPQ+UzTbVS/jgEVcH2nkGzhSaaZJYd2FDf5Pjt59C4W2xKa0PK
+      1grJkgpRjJ5vyhYyhj0cJhRGy/Py/TnJSaU4svPFpaQEbZvxO97tVOfUL7DsCiY0qYkW3YzLSG07RaSrdEjYQQxmvPmu5myFUEWC
+      hEebEzNCbgFh+eqf9fOiQgX4DaSTQT/JL0QotdcEZPcRqx0BtWmE52f9gmf4ozksJddsY7fo+yYVpw3ldBLhmgaAGS+7SdsNAOXM
+      3UfL41s7KYii64Z2Isvs+DLl3L50DqQ0pDPY73dq83p8xfnsdv2RQnAlZT98hX0mykp7S7Xj1Q2u27y0Qo+bZrlZK6RKwI3x9G7O
+      h7VsfymMdl8KXSmAKjDubXVmhalkkwTrzVxhRazyNSwOtV/UhlbU8X7VbgV0nvWgilHtJ2qt0RjGUuiXPUbOHYffQs6Me9DC9EZA
+      J3MIhjckI4133pK7V1TitrwyIYhApPt77kp/95kMVNoiTSB/MjtendlpRfQNAup4CFsIfWYvjwg62ZVpLdxEE4/7ampkWttqWzSY
+      0yHqPCHtsyJHErtpzDmkG3amzqGe/4RVYJLSIc6b9T9ocUSo82iWcpymyCePeKe7pfK35t74fZoAxt5q6Fi+XIRGdxRNT4yqVYkJ
+      70M95DhyS93Pkdyj8B+pc77+G0smB6w1GhLVlUm7TxIuvhdDmc8JrQlF2G3XXyaBI4i054WS0eADyE2UqD91nDgeMs/fxWtD+jbr
+      1zQ5yuIRk2sXo9apM5W/xfUazx6sYm6H/Dyvk3pBzZkL7DoRBaju8I7ctK3JuNVVnyNkM1mGpD3euBjzbPfGTa3zMVQ3DjraQGQd
+      DVvfKSL6KHr2A/bUuBIYtN3/X5NTw7MTwqtyTilliQpdzLb/+zGANvgR9JqoS7KO6m1O421WCJuCd28evaZ72fnLX4l50TNJLjjB
+      MfjeZFMQm0+AioIEd7t8iBotiFxCVSzS661u8L4OsEHTIPAAyBmfb8QqpKbEri7EiXLK0/L8u6xQK74SrBpk13R+5RQy5I2+5rND
+      vLAMC4TdtpesS7qnf33LvEnCwF+u0/njK3a1nNePpQ9vuIJa+PYiNPinUUmsHlxmOxHUP0igLoNwZsGCjr2W1hvo18TIcuv/QocE
+      SxhY+HvLuddfK5oquFv2by5HkwRLscInaiATUkNnNmy9sHNHBD2ry0rGA9V/BOgNnqDIPwp4FJz5ovoFFleULL6bxm8EiLq2hXjU
+      ZoZTgZc2OELDCB84rxtn2xhkRgod2k2wan7p7EpxU5ZXDaYI27k5emMUuc2okOShs+24Uur6Gb5XUK12/JGwsJHhx84y2htp7+/+
+      rLcXzJWBEZyWfBbDnn7z91WftDb//ThLVcYh8T+qNLRmzFNiJ3AcRmMWx7Mqn81tj+ZLaFKDDZqgo82ohDC2dw17OhVqe86kcWSo
+      4upbAGiZdBOkd/rvCGZu/oIfQ/ENiX3K1rJUEm94k1ZJWRdhTnv4ZSitHbIYZGrLK7/FmYMmtdtceU3CJUi3fSYbClvsW9k3Azin
+      5Xw6EHB802gb7qkC71CdvtQqNyv1wP7WkoliI6iy6iepz7Uc0niW+QLLXJ6/vHCqRb9tEe6LHYBmnY2fl/lKDJreX94F6BL9HtBb
+      ZP6V4Fuv7TeM5/aQuReJrvryYTn3MpJEamXXuYP6Tn2Vr17+btQmVClsgptXwlT7ZszovTUdLujqOf2DdodHWHva/W40E3uahb5K
+      nsmPX2f6XL2MygRf7rBzUDNL0x2I2y2gvn18+86uGcWemOn8/rbw/QT3slbdPeqgiwpaK84MXhJKn09gPRfWqYAz0wqZr4aN+bPi
+      9YietAOD+ez77eEnI7PBaVmw/0oS+rGPWEvnK8Z/2VWUE0Ayx70Y71geMPkhe6fg2fy0+x8OElvdIvEa+l/vFfPqX3P+4w5it1p8
+      EPWVtmYcJeR98NgTHAMLMdHaUzhDD2TCiDsLikbgCW3z+VnuyCzuBjJsZwxYo4r7O7ai/b/ri2GIdPVSLxnsskvzmBcoiVGKMP6b
+      FK8FcyKZLTz8GYpK27xnGfMSMU73I+mLCZ2xx9qd82QYVIEUYO9GlvNRD55h8pNJ6+GDYlPiIfikV/9OJJ13obFxtd2cqKymtVqw
+      ov0lKFmdUDkbb0HXqrTV48zWL95mHqn5o9nMUD06AlNFGeuSJTviMXjxo1QWAD7uxNZjryK7mMADkJwGjk9EhM4Mepc+sdkcUB74
+      8wcvAyf9kETpZ7CtiY+HlwQKqqgD4SdzbXYOa3C5rw4ygIEmMW99TDJQgSBKKiPEvspTdGyUwi5Lqf1RBXZiaaNy1BJBiv5ff+ju
+      nBolP6bPvNf/BW4qj9iUdi2bTg98pGwaisqscu8AkUENu2514JtRDWx2ZZe+BOqjtd1IjQN9bti19gTnMB25oo6kp0vPTGIgN/IP
+      LkTnXUI2mdwUcgqvAWuuh1x1uLGf877ZW14MsfqDGYQkzLO5xIgrRprOCKPNnqqA694bMla7DjjQqqpn2qvgygesJvRrJfggFoed
+      43pZEieI6gOYvazyZhrR7sDg494gL0jUrIIDBjMSL8DfsJDHa96Pq2zDXbgXd3I8AAAAT07QOyMQwLoAAZoX+GgAALoOfqixxGf7
+      AgAAAAAEWVo=
+      __DH_EOF__
+      patch -p1 --no-backup-if-mismatch < /tmp/pixelrain.patch
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
