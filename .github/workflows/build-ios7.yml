@@ -3034,6 +3034,40 @@ jobs:
       __DH_PY_SECRANDOM__
       python3 /tmp/securerandom_fix.py
 
+   - name: org.apache.http shim (HttpHost.<init> had no code - Google Analytics NetworkDispatcher killed Pixel Rain in onCreate)
+     run: |
+      set -e
+      cat > /tmp/apachehttp_fix.py <<'__DH_PY_APACHEHTTP__'
+      # Pixel Rain: "method <init> has no code ... in Lcom/google/android/apps/analytics/NetworkDispatcher;-><init>".
+      # NetworkDispatcher.<init> does `new HttpHost(host, port)`. Lorg/apache/http/* is a platform library on Android, but it is
+      # not on the "framework class" list of call_method, so the VM looked for dex code, found none and aborted. Treat it like
+      # the Mobclix SDK: host-provided, every method is a no-op returning void/null (there is no network stack to talk to here).
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_APACHE_HTTP" in s:
+          print("apache http already patched"); sys.exit(0)
+      a1 = '            || method.class_name.starts_with("Lcom/mobclix/");\n'
+      b1 = '            || method.class_name.starts_with("Lcom/mobclix/")\n            || method.class_name.starts_with("Lorg/apache/http/"); // DH_APACHE_HTTP\n'
+      a2 = ('            if method.class_name.starts_with("Lcom/mobclix/") {\n'
+            '                return Ok(Value::Void);\n'
+            '            }\n'
+            '            if method.class_name.starts_with("Lcom/badlogic/gdx/") {\n')
+      b2 = ('            if method.class_name.starts_with("Lcom/mobclix/")\n'
+            '                || method.class_name.starts_with("Lorg/apache/http/")\n'
+            '            {\n'
+            '                return Ok(Value::Void);\n'
+            '            }\n'
+            '            if method.class_name.starts_with("Lcom/badlogic/gdx/") {\n')
+      for a in (a1, a2):
+          if s.count(a) != 1:
+              sys.exit("anchor missing or ambiguous (%d): %r" % (s.count(a), a[:70]))
+      s = s.replace(a1, b1, 1).replace(a2, b2, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("apache http patched")
+      __DH_PY_APACHEHTTP__
+      python3 /tmp/apachehttp_fix.py
+
    - name: Tower Raiders (Canvas/SurfaceView + XML menu) - boot TowerGame, inflate GameView, drive frames from its draw thread
      run: |
       set -e
