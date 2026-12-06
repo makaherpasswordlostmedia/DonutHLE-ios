@@ -3002,6 +3002,28 @@ jobs:
       __DH_PY_SQLITE__
       python3 /tmp/sqlite_fix.py
 
+   - name: SecureRandom shim (SecureRandom.<init> was not implemented - Google Analytics session id generator killed Pixel Rain in onCreate)
+     run: |
+      set -e
+      cat > /tmp/securerandom_fix.py <<'__DH_PY_SECRANDOM__'
+      # Pixel Rain: "framework method Ljava/security/SecureRandom;-><init> is not implemented ... PersistentHitStore.loadExistingSession".
+      # SecureRandom extends java.util.Random, so it is served by the same JDK-exact LCG handler (seeded from the clock for
+      # <init>()). Must run after the "Fix java.util.Random" step, which writes that handler.
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_SECURE_RANDOM" in s:
+          print("securerandom already patched"); sys.exit(0)
+      old = 'if class_name == "Ljava/util/Random;" {'
+      new = 'if class_name == "Ljava/util/Random;" || class_name == "Ljava/security/SecureRandom;" /* DH_SECURE_RANDOM */ {'
+      if s.count(old) != 1:
+          sys.exit("anchor missing or ambiguous (%d): Random handler (is the Random step before this one?)" % s.count(old))
+      s = s.replace(old, new, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("securerandom patched")
+      __DH_PY_SECRANDOM__
+      python3 /tmp/securerandom_fix.py
+
    - name: Tower Raiders (Canvas/SurfaceView + XML menu) - boot TowerGame, inflate GameView, drive frames from its draw thread
      run: |
       set -e
