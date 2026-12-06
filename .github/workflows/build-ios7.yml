@@ -5271,8 +5271,44 @@ jobs:
                   if x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3] {
                       crate::dhlog::log(&format!("DIALOG: tap ({:.0},{:.0}) on button {:?} enabled={}", x, y, cell.3, cell.2));
                       if cell.2 {
-                          if let Err(error) = self.run_instance_method(cell.1, "onClick", vec![Value::Object(cell.0)]) {
+                          let is_message = cell.4.starts_with("MSG|");
+                          crate::dhlog::dh_trace_begin();
+                          let result = self.run_instance_method(cell.1, "onClick", vec![Value::Object(cell.0)]);
+                          let outcome = match &result {
+                              Ok(_) => "ok".to_owned(),
+                              Err(error) => format!("ERROR {error}"),
+                          };
+                          crate::dhlog::log(&format!("DIALOG: onClick of {:?} -> {}; {}", cell.3, outcome, crate::dhlog::dh_trace_report()));
+                          crate::dhlog::dh_trace_end();
+                          if let Err(error) = result {
                               crate::dhlog::app_log("e", &format!("Dialog button onClick failed: {error}"));
+                          }
+                          if is_message {
+                              let lower = cell.3.to_lowercase();
+                              let layout_id = self.object_field_int(dialog, "dh_layout").unwrap_or(0) as u32;
+                              let layout_name = crate::axml_pull::resource_name(layout_id).map(|(_, n)| n).unwrap_or_default();
+                              if lower.contains("menu") || lower.contains("quit") || lower.contains("exit") || lower.contains("next") || lower.contains("continue") {
+                                  if layout_name.contains("victory") {
+                                      // there is no level menu here: "main menu" on the victory popup starts the next level instead
+                                      let next_level = 2 + crate::dhlog::dh_level_offset();
+                                      if crate::axml_pull::identifier_raw(&format!("level{next_level}"), "xml") != 0 {
+                                          crate::dhlog::log(&format!("DIALOG: victory button pressed - starting level {next_level}"));
+                                          crate::dhlog::dh_level_advance();
+                                          crate::dhlog::dh_request_restart();
+                                      } else {
+                                          crate::dhlog::log(&format!("DIALOG: victory button pressed - the apk has no level{next_level}, all levels done: back to the DonutHLE library, level 1 next time"));
+                                          crate::dhlog::dh_level_reset();
+                                          crate::dhlog::dh_request_exit();
+                                      }
+                                  } else {
+                                      crate::dhlog::log(&format!("DIALOG: button of popup {layout_name} pressed - restarting the same level"));
+                                      crate::dhlog::dh_level_keep();
+                                      crate::dhlog::dh_request_restart();
+                                  }
+                              }
+                              if self.object_field_int(dialog, "dh_shown").unwrap_or(0) != 0 {
+                                  self.dh_dialog_close(dialog);
+                              }
                           }
                       }
                       return true;
@@ -5539,6 +5575,308 @@ jobs:
       print('patched dhlog.rs log filter')
       __DH_PY_LOGFILTER__
       python3 /tmp/logfilter_fix.py
+
+   - name: Next level / retry / exit to library + saving (level progress and SharedPreferences in Documents) + click diagnostics
+     run: |
+      set -e
+      cat > /tmp/exit_fix.py <<'__DH_PY_EXITFIX__'
+      import sys
+      # ---- core: helpers in dhlog.rs ----
+      p = 'src/dhlog.rs'
+      s = open(p, encoding='utf-8').read()
+      if 'DH_EXIT_FIX' in s:
+          print('dhlog exit/save helpers already present')
+      else:
+          lines = [
+              '',
+              '// DH_EXIT_FIX: the game asked to leave / restart (victory popup button): the iOS shell polls this',
+              '// 0 = nothing, 1 = back to the library, 2 = restart the game (next or same level)',
+              'static DH_EXIT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);',
+              'static DH_LEVEL_OFFSET: AtomicUsize = AtomicUsize::new(0);',
+              'static DH_LEVEL_KEEP: AtomicBool = AtomicBool::new(false);',
+              'static DH_LEVEL_LOADED: AtomicBool = AtomicBool::new(false);',
+              'static DH_SAVE_LOADED: AtomicBool = AtomicBool::new(false);',
+              'static DH_SAVE_ID: Mutex<String> = Mutex::new(String::new());',
+              'static DH_SAVE_DIR: Mutex<String> = Mutex::new(String::new());',
+              'static DH_SAVE_LAST: Mutex<String> = Mutex::new(String::new());',
+              '',
+              'pub fn dh_request_exit() {',
+              '    DH_EXIT.store(1, Ordering::Relaxed);',
+              '}',
+              '',
+              'pub fn dh_request_restart() {',
+              '    DH_EXIT.store(2, Ordering::Relaxed);',
+              '}',
+              '',
+              '#[no_mangle]',
+              'pub extern "C" fn donuthle_exit_requested() -> i32 {',
+              '    DH_EXIT.swap(0, Ordering::Relaxed) as i32',
+              '}',
+              '',
+              '// ---- saving: progress lives in Documents/donuthle_*_<package>.txt next to donuthle.log ----',
+              'pub fn dh_set_save_id(package: &str) {',
+              '    if let Ok(mut id) = DH_SAVE_ID.lock() {',
+              '        *id = package',
+              '            .chars()',
+              '            .map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { char::from(95u8) })',
+              '            .collect();',
+              '    }',
+              '}',
+              '',
+              'fn dh_save_file(kind: &str) -> Option<String> {',
+              '    let dir = DH_SAVE_DIR.lock().ok()?.clone();',
+              '    if dir.is_empty() {',
+              '        return None;',
+              '    }',
+              '    let id = DH_SAVE_ID.lock().ok()?.clone();',
+              '    let id = if id.is_empty() { "game".to_owned() } else { id };',
+              '    Some(format!("{dir}/donuthle_{kind}_{id}.txt"))',
+              '}',
+              '',
+              'fn dh_hex(text: &str) -> String {',
+              '    text.bytes().map(|b| format!("{b:02x}")).collect()',
+              '}',
+              '',
+              'fn dh_unhex(text: &str) -> Option<String> {',
+              '    let bytes = text.as_bytes();',
+              '    if bytes.len() % 2 != 0 {',
+              '        return None;',
+              '    }',
+              '    let mut out = Vec::with_capacity(bytes.len() / 2);',
+              '    let mut i = 0;',
+              '    while i < bytes.len() {',
+              '        let pair = std::str::from_utf8(&bytes[i..i + 2]).ok()?;',
+              '        out.push(u8::from_str_radix(pair, 16).ok()?);',
+              '        i += 2;',
+              '    }',
+              '    String::from_utf8(out).ok()',
+              '}',
+              '',
+              '/// Loads the saved SharedPreferences once per game session (the VM is new after every restart).',
+              'pub fn dh_prefs_ensure_loaded(map: &mut HashMap<(String, String), String>) {',
+              '    if DH_SAVE_LOADED.swap(true, Ordering::Relaxed) {',
+              '        return;',
+              '    }',
+              '    let Some(path) = dh_save_file("save") else {',
+              '        DH_SAVE_LOADED.store(false, Ordering::Relaxed);',
+              '        return;',
+              '    };',
+              '    let Ok(text) = std::fs::read_to_string(&path) else {',
+              '        return;',
+              '    };',
+              '    let mut count = 0;',
+              '    for line in text.lines() {',
+              '        let mut parts = line.splitn(3, " ");',
+              '        if let (Some(a), Some(b), Some(c)) = (parts.next(), parts.next(), parts.next()) {',
+              '            if let (Some(name), Some(key), Some(value)) = (dh_unhex(a), dh_unhex(b), dh_unhex(c)) {',
+              '                map.entry((name, key)).or_insert(value);',
+              '                count += 1;',
+              '            }',
+              '        }',
+              '    }',
+              '    if let Ok(mut last) = DH_SAVE_LAST.lock() {',
+              '        *last = text;',
+              '    }',
+              '    log(&format!("SAVE: loaded {count} saved preference value(s) from {path}"));',
+              '}',
+              '',
+              '/// Writes the SharedPreferences to disk after every commit()/apply() (only when something changed).',
+              'pub fn dh_prefs_save(map: &HashMap<(String, String), String>) {',
+              '    let Some(path) = dh_save_file("save") else {',
+              '        return;',
+              '    };',
+              '    let mut lines: Vec<String> = map',
+              '        .iter()',
+              '        .map(|((name, key), value)| format!("{} {} {}", dh_hex(name), dh_hex(key), dh_hex(value)))',
+              '        .collect();',
+              '    lines.sort();',
+              '    let newline = char::from(10u8).to_string();',
+              '    let body = lines.join(&newline);',
+              '    if let Ok(mut last) = DH_SAVE_LAST.lock() {',
+              '        if *last == body {',
+              '            return;',
+              '        }',
+              '        *last = body.clone();',
+              '    }',
+              '    let tmp = format!("{path}.tmp");',
+              '    if std::fs::write(&tmp, body.as_bytes()).is_ok() && std::fs::rename(&tmp, &path).is_ok() {',
+              '        log(&format!("SAVE: {} preference value(s) written to {path}", lines.len()));',
+              '    }',
+              '}',
+              '',
+              'fn dh_level_store() {',
+              '    if let Some(path) = dh_save_file("level") {',
+              '        let _ = std::fs::write(path, DH_LEVEL_OFFSET.load(Ordering::Relaxed).to_string());',
+              '    }',
+              '}',
+              '',
+              '/// How many levels past the first one the game loads (applied to level<N> xml names in axml_pull::identifier); saved on disk.',
+              'pub fn dh_level_offset() -> u32 {',
+              '    if !DH_LEVEL_LOADED.swap(true, Ordering::Relaxed) {',
+              '        match dh_save_file("level") {',
+              '            Some(path) => {',
+              '                if let Ok(text) = std::fs::read_to_string(&path) {',
+              '                    if let Ok(value) = text.trim().parse::<usize>() {',
+              '                        DH_LEVEL_OFFSET.store(value, Ordering::Relaxed);',
+              '                        log(&format!("SAVE: continuing at level {} (from {path})", value + 1));',
+              '                    }',
+              '                }',
+              '            }',
+              '            None => DH_LEVEL_LOADED.store(false, Ordering::Relaxed),',
+              '        }',
+              '    }',
+              '    DH_LEVEL_OFFSET.load(Ordering::Relaxed) as u32',
+              '}',
+              '',
+              'pub fn dh_level_advance() {',
+              '    let _ = dh_level_offset();',
+              '    DH_LEVEL_OFFSET.fetch_add(1, Ordering::Relaxed);',
+              '    DH_LEVEL_KEEP.store(true, Ordering::Relaxed);',
+              '    dh_level_store();',
+              '}',
+              '',
+              '/// Last level finished: start over at level 1 next time.',
+              'pub fn dh_level_reset() {',
+              '    DH_LEVEL_OFFSET.store(0, Ordering::Relaxed);',
+              '    dh_level_store();',
+              '}',
+              '',
+              '/// Restart on the same level.',
+              'pub fn dh_level_keep() {',
+              '    DH_LEVEL_KEEP.store(true, Ordering::Relaxed);',
+              '}',
+              '',
+              '/// Called from donuthle_stop(): the next session reads the saved preferences again.',
+              'pub fn dh_level_on_stop() {',
+              '    DH_LEVEL_KEEP.store(false, Ordering::Relaxed);',
+              '    DH_SAVE_LOADED.store(false, Ordering::Relaxed);',
+              '}',
+              '',
+              '/// Starts counting native calls (what a button handler does); dh_trace_report() says what it called.',
+              'pub fn dh_trace_begin() {',
+              '    if let Ok(mut t) = NATIVES.lock() {',
+              '        *t = Trace::new();',
+              '    }',
+              '    TRACE_ON.store(true, Ordering::Relaxed);',
+              '}',
+              '',
+              'pub fn dh_trace_end() {',
+              '    TRACE_ON.store(false, Ordering::Relaxed);',
+              '}',
+              '',
+              'pub fn dh_trace_report() -> String {',
+              '    match NATIVES.try_lock() {',
+              '        Ok(t) => format!("last natives: {} | most called: {}", t.recent(RING_N), t.top(10)),',
+              '        Err(_) => String::new(),',
+              '    }',
+              '}',
+              '',
+          ]
+          s = s.rstrip('\n') + '\n' + '\n'.join(lines)
+          open(p, 'w', encoding='utf-8').write(s)
+          print('dhlog.rs exit/save helpers added')
+
+      # ---- core: level<N> xml names are shifted by the level offset (the game builds "level"+N itself) ----
+      def patch_opt(path, old, new, what):
+          try:
+              t = open(path, encoding='utf-8').read()
+          except OSError:
+              print('WARNING', path, 'missing - skipped', what); return
+          if new in t:
+              print(path, what, 'already patched'); return
+          if t.count(old) != 1:
+              print('WARNING anchor not unique/missing (%d) in %s for %s - skipped' % (t.count(old), path, what)); return
+          open(path, 'w', encoding='utf-8').write(t.replace(old, new, 1))
+          print(path, what, 'patched')
+
+      ax_old = 'pub fn identifier(name: &str, type_name: &str) -> u32 {\n    registry()\n'
+      ax_new = '\n'.join([
+          '/// DH_LEVEL_OFFSET: after a victory the game is restarted and every level<N>... xml it asks for becomes level<N+offset>...',
+          'pub fn identifier(name: &str, type_name: &str) -> u32 {',
+          '    if type_name == "xml" {',
+          '        let offset = crate::dhlog::dh_level_offset();',
+          '        if offset > 0 {',
+          '            if let Some(rest) = name.strip_prefix("level") {',
+          '                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();',
+          '                if let Ok(n) = digits.parse::<u32>() {',
+          '                    let mapped = format!("level{}{}", n + offset, &rest[digits.len()..]);',
+          '                    let id = identifier_raw(&mapped, type_name);',
+          '                    if id != 0 {',
+          '                        return id;',
+          '                    }',
+          '                }',
+          '            }',
+          '        }',
+          '    }',
+          '    identifier_raw(name, type_name)',
+          '}',
+          '',
+          'pub fn identifier_raw(name: &str, type_name: &str) -> u32 {',
+          '    registry()',
+      ]) + '\n'
+      patch_opt('src/axml_pull.rs', ax_old, ax_new, 'level offset in identifier()')
+
+      patch_opt('src/lib.rs', 'pub extern "C" fn donuthle_stop() {\n    clear_framebuffer();\n',
+                'pub extern "C" fn donuthle_stop() {\n    crate::dhlog::dh_level_on_stop();\n    clear_framebuffer();\n', 'level offset reset on stop')
+
+      # ---- saving hooks (all optional: a missing anchor only means that part of the saving is skipped) ----
+      patch_opt('src/dhlog.rs', '    if let Ok(mut t) = EPOCH.lock() {\n        *t = Some(Instant::now());\n    }\n',
+                '    if let Ok(mut t) = EPOCH.lock() {\n        *t = Some(Instant::now());\n    }\n'
+                '    if let Some(dir) = std::path::Path::new(path).parent() {\n        if let Ok(mut d) = DH_SAVE_DIR.lock() {\n            *d = dir.to_string_lossy().into_owned();\n        }\n    }\n', 'save dir')
+      patch_opt('src/runtime.rs', '        let plan = self.launch_plan(path)?;\n',
+                '        let plan = self.launch_plan(path)?;\n        crate::dhlog::dh_set_save_id(&plan.package);\n', 'save id (package)')
+      patch_opt('src/vm.rs', '        if class_name == "Landroid/content/SharedPreferences;" {\n            let prefs = object_arg(args, 0)?;\n',
+                '        if class_name == "Landroid/content/SharedPreferences;" {\n            crate::dhlog::dh_prefs_ensure_loaded(&mut self.framework.preferences);\n            let prefs = object_arg(args, 0)?;\n', 'load saved preferences')
+      patch_opt('src/vm.rs', '        if class_name == "Landroid/content/SharedPreferences$Editor;" {\n            let editor = object_arg(args, 0)?;\n',
+                '        if class_name == "Landroid/content/SharedPreferences$Editor;" {\n            crate::dhlog::dh_prefs_ensure_loaded(&mut self.framework.preferences);\n            let editor = object_arg(args, 0)?;\n', 'load before edit')
+      patch_opt('src/vm.rs', '                "commit" => Ok(Value::Int(1)),\n                "apply" => Ok(Value::Void),\n',
+                '                "commit" => {\n                    crate::dhlog::dh_prefs_save(&self.framework.preferences);\n                    Ok(Value::Int(1))\n                }\n'
+                '                "apply" => {\n                    crate::dhlog::dh_prefs_save(&self.framework.preferences);\n                    Ok(Value::Void)\n                }\n', 'save on commit/apply')
+
+      # ---- iOS shell: header + poll timer (every anchor is optional: when one is missing the exit is skipped, the build still works) ----
+      def edit(path, old, new, what):
+          try:
+              t = open(path, encoding='utf-8').read()
+          except OSError:
+              print('WARNING', path, 'missing - skipped', what); return False
+          if new in t:
+              print(path, what, 'already patched'); return True
+          if t.count(old) != 1:
+              print('WARNING anchor not unique/missing (%d) in %s for %s - skipped' % (t.count(old), path, what)); return False
+          open(path, 'w', encoding='utf-8').write(t.replace(old, new, 1))
+          print(path, what, 'patched'); return True
+
+      hdr = 'ios/DHBridge.h'
+      try:
+          h = open(hdr, encoding='utf-8').read()
+      except OSError:
+          h = ''
+      if 'donuthle_exit_requested' not in h:
+          edit(hdr, 'void donuthle_log_write(const char *msg);\n',
+               'void donuthle_log_write(const char *msg);\nint32_t donuthle_exit_requested(void);\n', 'header')
+      vc = 'ios/DHGameViewController.m'
+      ok = True
+      ok = edit(vc, '    UILabel *_status;\n', '    UILabel *_status;\n    NSTimer *_exitWatch;\n', 'ivar') and ok
+      ok = edit(vc, '    [_runner start];\n}\n',
+                '    [_runner start];\n    _exitWatch = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(dhExitTick:) userInfo:nil repeats:YES];\n}\n\n'
+                '// the game asked to leave (1) or restart (2: next level / same level after a defeat)\n'
+                '- (void)dhExitTick:(NSTimer *)t {\n'
+                '    int request = donuthle_exit_requested();\n'
+                '    if (request == 0) return;\n'
+                '    [t invalidate];\n'
+                '    _exitWatch = nil;\n'
+                '    UINavigationController *nav = self.navigationController;\n'
+                '    NSString *apk = [_path copy];\n'
+                '    [nav popViewControllerAnimated:NO];\n'
+                '    if (request == 2) {\n'
+                '        [nav pushViewController:[[DHGameViewController alloc] initWithAPKPath:apk] animated:NO];\n'
+                '    }\n'
+                '}\n', 'timer') and ok
+      ok = edit(vc, '    [super viewWillDisappear:animated];\n',
+                '    [super viewWillDisappear:animated];\n    [_exitWatch invalidate]; _exitWatch = nil;\n', 'invalidate') and ok
+      print('iOS exit hook complete' if ok else 'iOS exit hook INCOMPLETE (see warnings); the dialog still closes')
+      __DH_PY_EXITFIX__
+      python3 /tmp/exit_fix.py
 
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
