@@ -3068,6 +3068,39 @@ jobs:
       __DH_PY_APACHEHTTP__
       python3 /tmp/apachehttp_fix.py
 
+   - name: HandlerThread shim (HandlerThread.start was not implemented - Google Analytics NetworkDispatcher killed Pixel Rain in onCreate)
+     run: |
+      set -e
+      cat > /tmp/handlerthread_fix.py <<'__DH_PY_HANDLERTHREAD__'
+      # Pixel Rain: "framework method Landroid/os/HandlerThread;->start is not implemented ... NetworkDispatcher$DispatcherThread".
+      # HandlerThread.run() is a Looper loop that lives in the platform (no dex code), so it must NOT go into started_threads
+      # like a plain Thread (the cooperative scheduler would try to call a run() that does not exist). start() is a no-op: the
+      # analytics dispatcher simply never gets a worker thread, which is fine because it has no network to talk to here.
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_HANDLER_THREAD" in s:
+          print("handler thread already patched"); sys.exit(0)
+      anchor = '        if class_name == "Landroid/os/Handler;" {'
+      if s.count(anchor) != 1:
+          sys.exit("anchor missing or ambiguous (%d): Handler" % s.count(anchor))
+      stub = '''        // DH_HANDLER_THREAD: android.os.HandlerThread without a real looper thread
+              if class_name == "Landroid/os/HandlerThread;" {
+                  return match method_name {
+                      "getLooper" => Ok(Value::Object(self.alloc_instance("Landroid/os/Looper;"))),
+                      "quit" | "quitSafely" => Ok(Value::Int(1)),
+                      "isAlive" | "isInterrupted" => Ok(Value::Int(0)),
+                      "getThreadId" | "getPriority" => Ok(Value::Int(0)),
+                      _ => Ok(Value::Void), // <init>, start, run, setPriority, setName, ...
+                  };
+              }
+      '''
+      s = s.replace(anchor, stub + anchor, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("handler thread patched")
+      __DH_PY_HANDLERTHREAD__
+      python3 /tmp/handlerthread_fix.py
+
    - name: Tower Raiders (Canvas/SurfaceView + XML menu) - boot TowerGame, inflate GameView, drive frames from its draw thread
      run: |
       set -e
