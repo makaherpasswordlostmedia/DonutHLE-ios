@@ -1,4 +1,4 @@
-name: Build DonutHLE iOS 7 (armv7)
+name: Build DonutHLE iOS (armv7, iOS 6+, Android 1.x-2.3.6)
 
 # SINGLE-FILE PORT: drop only this file into .github/workflows/ of an unmodified DonutHLE checkout and run it.
 # It writes the whole ios/ app (Theos shell, target spec, shims) and patches the Rust core by itself:
@@ -24,6 +24,18 @@ name: Build DonutHLE iOS 7 (armv7)
 #     watchdog logs "WINDOW:" / "NATIVE-UI:" lines, explains it on the red banner and presses the window's main button.
 # Then: Rust staticlib for armv7-apple-ios7 (-Zbuild-std) + Theos app, cross-compiled on Linux. Outputs .ipa and .deb.
 # Toolchain/SDK steps follow ioskvm's ios.yml (Theos + L1ghtmann vanilla clang + iPhoneOS 9.3 SDK).
+#
+# iOS 6 VARIANT: same sources and patches as build-ios7.yml, deployment target lowered to 6.0 (IOS_DEPLOY_TARGET below).
+# The step 'Retarget ios/ sources to iOS 6' runs after every patch and before the build, and does all of it:
+#   - Makefile TARGET iphone:clang:9.3:6.0, Info.plist MinimumOSVersion, deb control (Depends: firmware (>= 6.0))
+#   - Rust target spec armv7-apple-ios6 (llvm-target armv7-apple-ios6.0.0 -> LC_VERSION_MIN_IPHONEOS 6.0 in every object)
+#   - ObjC: NSArray.firstObject (public only from iOS 7) -> objectAtIndex:0;
+#           UIViewController.edgesForExtendedLayout (iOS 7 only, unrecognized selector on 6) -> guarded by respondsToSelector:
+#   - it fails the build if any other iOS 7+ only call is left in ios/*.m
+# ANDROID 2.3.6 PROFILE: step 'Android 2.3.6 (API 10) platform profile' raises the emulated platform from API 4 to API 10:
+#   Build.VERSION.SDK_INT=10 / RELEASE=2.3.6 (SDK_INT used to read 0), API levels 1-10, Display.getRotation/getRefreshRate,
+#   StrictMode no-ops, java.util.Arrays.copyOf/copyOfRange/fill. Native (NDK .so) code and NativeActivity are NOT emulated.
+# The result is one armv7 binary for iOS 6.0 and newer. Replaces the old iOS 7 only workflow (same file name).
 
 on:
  push:
@@ -32,7 +44,7 @@ on:
 
 env:
  RUST_NIGHTLY: nightly-2024-11-01
- IOS_DEPLOY_TARGET: "7.0"
+ IOS_DEPLOY_TARGET: "6.0"
 
 jobs:
  build-ios-armv7:
@@ -6088,12 +6100,211 @@ jobs:
       __DH_EOF__
       patch -p1 --no-backup-if-mismatch < /tmp/pixelrain.patch
 
+   - name: Android 2.3.6 (API 10) platform profile
+     run: |
+      set -e
+      python3 - <<'PYEOF'
+      import pathlib, sys
+
+      def edit(path, pairs):
+          p = pathlib.Path(path)
+          t = p.read_text(encoding="utf-8")
+          for old, new in pairs:
+              n = t.count(old)
+              if n != 1:
+                  sys.exit("android 2.3.6: expected exactly 1 match in %s, found %d for %r" % (path, n, old[:90]))
+              t = t.replace(old, new)
+          p.write_text(t, encoding="utf-8")
+          print("android 2.3.6 profile:", path)
+
+      # ---- platform profile: Android 2.3.6 (Gingerbread, API 10). Gingerbread's dx still emits DEX 035 and the same opcode set. ----
+      edit("src/lib.rs", [
+          ("pub const ANDROID_X_MAX_API_LEVEL: u32 = 4;", "pub const ANDROID_X_MAX_API_LEVEL: u32 = 10;"),
+          ('pub const RELEASE: &str = "Android 1.x";', 'pub const RELEASE: &str = "Android 2.3.6";'),
+          ("Android 1.x APK parsing, AXML,", "Android 1.x-2.3.6 APK parsing, AXML,"),
+      ])
+      edit("src/runtime.rs", [
+          ('release: "Android 1.x",', 'release: "Android 2.3.6",'),
+          ("platform: Android 1.x (API 1-4);", "platform: Android 2.3.6 (API 1-10);"),
+      ])
+      edit("src/dalvik.rs", [("not implemented by the API-4 interpreter", "not implemented by the API-10 interpreter")])
+      edit("src/main.rs", [
+          ('about = "Android 1.x HLE prototype"', 'about = "Android 1.x-2.3.6 HLE prototype"'),
+          ('println!("valid Android 1.x package");', 'println!("valid Android 1.x-2.3.6 package");'),
+      ])
+      edit("tests/core.rs", [
+          ("assert_eq!(ANDROID_X_MAX_API_LEVEL, 4);", "assert_eq!(ANDROID_X_MAX_API_LEVEL, 10);"),
+          ('assert_eq!(RELEASE, "Android 1.x");', 'assert_eq!(RELEASE, "Android 2.3.6");'),
+      ])
+
+      # ---- android.os.Build.VERSION: games branch on SDK_INT (it was 0 before, RELEASE said 1.6) ----
+      edit("src/vm.rs", [(
+          '"RELEASE" => Value::String("1.6".to_owned()),',
+          '"RELEASE" => Value::String("2.3.6".to_owned()),\n'
+          '                                    "SDK_INT" if field.class_name.starts_with("Landroid/os/Build$VERSION") => Value::Int(10),\n'
+          '                                    "SDK" if field.class_name.starts_with("Landroid/os/Build$VERSION") => Value::String("10".to_owned()),\n'
+          '                                    "CODENAME" if field.class_name.starts_with("Landroid/os/Build$VERSION") => Value::String("REL".to_owned()),\n'
+          '                                    "INCREMENTAL" if field.class_name.starts_with("Landroid/os/Build$VERSION") => Value::String("donuthle".to_owned()),',
+      )])
+
+      # ---- API 8-9 framework calls: Display.getRotation/getRefreshRate, StrictMode (no-op), java.util.Arrays.copyOf/copyOfRange/fill ----
+      edit("src/vm.rs", [(
+          '                "getMetrics" => {\n                    if let Some(Value::Object(metrics)) = args.get(1) {',
+          '                "getRotation" | "getOrientation" => Ok(Value::Int(0)),\n'
+          '                "getRefreshRate" => Ok(Value::Float(60.0)),\n'
+          '                "getMetrics" => {\n                    if let Some(Value::Object(metrics)) = args.get(1) {',
+      ), (
+          '        if class_name == "Landroid/view/MotionEvent;" {\n',
+          '''        // DH_API10: android.os.StrictMode (API 9) has nothing to enforce here. Builder-style calls return the receiver.
+              if class_name.starts_with("Landroid/os/StrictMode") {
+                  let builder = class_name.contains("Builder");
+                  return Ok(match method_name {
+                      name if builder
+                          && (name.starts_with("detect") || name.starts_with("penalty") || name.starts_with("permit")) =>
+                      {
+                          args.first().cloned().unwrap_or(Value::Void)
+                      }
+                      "build" => Value::Object(self.alloc_instance("Landroid/os/StrictMode$Policy;")),
+                      _ => Value::Void,
+                  });
+              }
+              // DH_API10: java.util.Arrays. copyOf/copyOfRange arrived with API 9; new slots are Null, which the VM reads as 0.
+              if class_name == "Ljava/util/Arrays;" {
+                  match method_name {
+                      "copyOf" | "copyOfRange" => {
+                          let source = object_arg(args, 0)?;
+                          let (component, values) = match self.heap_object(source) {
+                              Some(HeapObject::Array { component, values }) => (component.clone(), values.clone()),
+                              _ => return Err(self.error(0, 0, "Arrays.copyOf source is not an array")),
+                          };
+                          let (from, to) = if method_name == "copyOf" {
+                              (0i64, int_arg(args, 1)? as i64)
+                          } else {
+                              (int_arg(args, 1)? as i64, int_arg(args, 2)? as i64)
+                          };
+                          if from < 0 || from > values.len() as i64 || to < from || to - from > 64 * 1024 * 1024 {
+                              return Err(self.error(0, 0, "Arrays.copyOf range is invalid"));
+                          }
+                          let mut copied = Vec::with_capacity((to - from) as usize);
+                          for index in from..to {
+                              copied.push(values.get(index as usize).cloned().unwrap_or(Value::Null));
+                          }
+                          let object = self.alloc(HeapObject::Array { component, values: copied });
+                          return Ok(Value::Object(object));
+                      }
+                      "fill" => {
+                          let target = object_arg(args, 0)?;
+                          let (from, to, value) = if args.len() >= 4 {
+                              (
+                                  int_arg(args, 1)?.max(0) as usize,
+                                  int_arg(args, 2)?.max(0) as usize,
+                                  args[3].clone(),
+                              )
+                          } else {
+                              (0usize, usize::MAX, args.get(1).cloned().unwrap_or(Value::Null))
+                          };
+                          match self.heap.get_mut(target as usize) {
+                              Some(HeapObject::Array { values, .. }) => {
+                                  let end = to.min(values.len());
+                                  for slot in values.iter_mut().take(end).skip(from) {
+                                      *slot = value.clone();
+                                  }
+                              }
+                              _ => return Err(self.error(0, 0, "Arrays.fill target is not an array")),
+                          }
+                          return Ok(Value::Void);
+                      }
+                      _ => {}
+                  }
+              }
+              if class_name == "Landroid/view/MotionEvent;" {
+      ''',
+      )])
+      print("android 2.3.6 profile: done")
+      PYEOF
+
+   - name: Retarget ios/ sources to iOS 6
+     run: |
+      set -e
+      python3 - <<'PYEOF'
+      import os, pathlib, re, sys
+      MIN = os.environ["IOS_DEPLOY_TARGET"]            # "6.0"
+      MAJOR = MIN.split(".")[0]
+      TRIPLE = "armv7-apple-ios" + MAJOR               # armv7-apple-ios6  (spec file name == cargo target dir)
+      LLVM_TRIPLE = "armv7-apple-ios" + MIN + ".0"     # armv7-apple-ios6.0.0
+      ios = pathlib.Path("ios")
+
+      def edit(name, pairs):
+          p = ios / name
+          t = p.read_text(encoding="utf-8")
+          for old, new in pairs:
+              if old not in t:
+                  sys.exit("retarget: %r not found in %s" % (old[:80], name))
+              t = t.replace(old, new)
+          p.write_text(t, encoding="utf-8")
+          print("retargeted", name)
+
+      # ---- build config -----------------------------------------------------------------------------
+      edit("Makefile", [("TARGET = iphone:clang:9.3:7.0", "TARGET = iphone:clang:9.3:" + MIN),
+                        ("armv7 / iOS 7.0+", "armv7 / iOS " + MIN + "+")])
+      edit("Info.plist", [("<key>MinimumOSVersion</key><string>7.0</string>",
+                           "<key>MinimumOSVersion</key><string>" + MIN + "</string>")])
+      edit("control", [("32-bit iOS 7", "32-bit iOS " + MIN + "+")])
+      with open(ios / "control", "a", encoding="utf-8") as f:
+          f.write("Depends: firmware (>= " + MIN + ")\n")
+
+      # ---- Rust target spec + build script ----------------------------------------------------------
+      (ios / "targets" / "armv7-apple-ios7.json").rename(ios / "targets" / (TRIPLE + ".json"))
+      edit("targets/" + TRIPLE + ".json", [("armv7-apple-ios7.0.0", LLVM_TRIPLE)])
+      edit("build-rust-ios.sh", [("armv7-apple-ios7", TRIPLE),
+                                 ("armv7 / iOS 7.0", "armv7 / iOS " + MIN),
+                                 ("iOS 7 has none", "iOS " + MAJOR + " has none")])
+      edit("DHShims.c", [("that iOS 7 does not have", "that iOS " + MAJOR + " / 7 do not have"),
+                         ("on iOS 7.", "on iOS " + MAJOR + ".")])
+
+      # ---- ObjC: calls that only exist on iOS 7+ ----------------------------------------------------
+      # NSArray.firstObject was public API only from iOS 7; use objectAtIndex:0 (NSSearchPath... never returns empty on iOS).
+      first = re.compile(r"(NSSearchPathForDirectoriesInDomains\([^;\n]*?\))\.firstObject")
+      for m in sorted(ios.glob("*.m")):
+          t = m.read_text(encoding="utf-8")
+          t2, n = first.subn(r"[\1 objectAtIndex:0]", t)
+          if n:
+              m.write_text(t2, encoding="utf-8"); print("firstObject ->", m.name, n)
+
+      # UIViewController.edgesForExtendedLayout is an iOS 7 property: the setter does not exist on iOS 6 (unrecognized selector).
+      # On 6 the content already sits below the navigation bar, so skipping it there is exactly the behaviour we want.
+      edit("DHGameViewController.m",
+           [("    self.edgesForExtendedLayout = UIRectEdgeNone;",
+             "    if ([self respondsToSelector:@selector(setEdgesForExtendedLayout:)]) self.edgesForExtendedLayout = UIRectEdgeNone;")])
+
+      # ---- guard: fail the build if any other iOS 7+ only call slipped into the sources ------------------
+      risky = [r"\.firstObject\b", r"\bfirstObject\]", r"(?<!setEdgesForExtendedLayout:\)\]\) )self\.edgesForExtendedLayout",
+               r"\bNSURLSession\b", r"\bUIAlertController\b", r"\bUIVisualEffect", r"\bsizeWithAttributes:",
+               r"\bboundingRectWithSize:", r"\bdrawInRect:withAttributes:", r"\bpreferredStatusBarStyle\b",
+               r"\bprefersStatusBarHidden\b", r"\btopLayoutGuide\b", r"\bautomaticallyAdjustsScrollViewInsets\b",
+               r"\bsnapshotViewAfterScreenUpdates:", r"\bbase64EncodedStringWithOptions:", r"\bcontainsString:",
+               r"\bnativeScale\b", r"\boperatingSystemVersion\b", r"\bisOperatingSystemAtLeastVersion:",
+               r"\bpreferredFramesPerSecond\b", r"\bUIApplicationOpenSettingsURLString\b"]
+      bad = []
+      for m in sorted(ios.glob("*.[mh]")):
+          for i, line in enumerate(m.read_text(encoding="utf-8").splitlines(), 1):
+              for pat in risky:
+                  if re.search(pat, line):
+                      if "respondsToSelector:@selector(setEdgesForExtendedLayout:)" in line:
+                          continue
+                      bad.append("%s:%d: %s" % (m.name, i, line.strip()))
+      if bad:
+          print("\n".join(bad))
+          sys.exit("retarget: iOS 7+ only API left in the sources (see above); it would crash or not link on iOS " + MIN)
+      print("retarget OK: no iOS 7+ only calls left in ios/*.m")
+      PYEOF
+
    - name: Install Rust (stable for lockfile resolution, pinned nightly + rust-src for build-std)
      run: |
       rustup toolchain install stable --profile minimal
       rustup toolchain install "$RUST_NIGHTLY" --profile minimal --component rust-src
 
-   - name: Build libdonuthle.a (armv7 / iOS 7)
+   - name: Build libdonuthle.a (armv7 / iOS 6)
      run: bash ios/build-rust-ios.sh
 
    - name: Install host tools
@@ -6125,7 +6336,7 @@ jobs:
       make package FINALPACKAGE=1 SDK_ROOT="$SDK_ROOT" V=1
       ls -la packages
 
-   - name: Check binary for symbols iOS 7 does not have
+   - name: Check binary for symbols iOS 6 does not have
      run: |
       BIN="$(find ios/.theos -type f -name DonutHLE -perm -u+x | head -n1)"
       [ -n "$BIN" ] || { echo "::error::binary not found"; exit 1; }
@@ -6133,14 +6344,15 @@ jobs:
       NM="$(ls "$TOOLBIN"/llvm-nm 2>/dev/null | head -n1)"; [ -z "$NM" ] && NM="$(command -v llvm-nm || command -v nm)"
       "$NM" -u "$BIN" > /tmp/undef.txt || true
       echo "undefined symbols: $(wc -l < /tmp/undef.txt)"
-      # hard failures: these are shimmed in ios/DHShims.c, or break at first use on iOS 7
+      # hard failures: these are shimmed in ios/DHShims.c, or break at first use on iOS 6
       HARD='_CCRandomGenerateBytes|_clock_gettime|_clock_gettime_nsec_np|_os_unfair_lock|___tlv_bootstrap|_getentropy|___isPlatformVersionAtLeast|___isOSVersionAtLeast|___availability_version_check'
-      if grep -E "$HARD" /tmp/undef.txt; then echo "::error::binary imports symbols missing on iOS 7"; exit 1; fi
-      # soft warnings: iOS 8+/10+ libc calls, only fatal if actually reached
-      grep -E '_openat|_fstatat|_fdopendir|_futimens|_utimensat|_timespec_get|_aligned_alloc|_posix_spawn' /tmp/undef.txt && echo "::warning::iOS 8+ libc symbols imported (see list above)" || true
+      if grep -E "$HARD" /tmp/undef.txt; then echo "::error::binary imports symbols missing on iOS 6"; exit 1; fi
+      # soft warnings: iOS 7+/8+/10+ libc calls, only fatal if actually reached
+      grep -E '_openat|_fstatat|_fdopendir|_futimens|_utimensat|_timespec_get|_aligned_alloc|_posix_spawn|_memset_s|_dispatch_queue_attr_make_with_qos_class|_pthread_set_qos_class_self_np|_pthread_attr_set_qos_class_np' /tmp/undef.txt && echo "::warning::iOS 7+ libc symbols imported (see list above)" || true
       if command -v otool >/dev/null 2>&1; then LC="$(otool -l "$BIN")"; else LC="$("$TOOLBIN"/llvm-objdump --macho --private-headers "$BIN" 2>/dev/null || true)"; fi
       echo "$LC" | grep -E "LC_MAIN|LC_VERSION_MIN|LC_BUILD_VERSION|minos|LC_DYLD_CHAINED_FIXUPS" | head -10 || true
-      if echo "$LC" | grep -E "LC_DYLD_CHAINED_FIXUPS|LC_DYLD_EXPORTS_TRIE"; then echo "::error::linker emitted load commands iOS 7 dyld does not know"; exit 1; fi
+      echo "$LC" | grep -E "(version|minos) ${IOS_DEPLOY_TARGET}( |$)" >/dev/null || echo "::warning::could not confirm minimum OS ${IOS_DEPLOY_TARGET} in the Mach-O load commands (see lines above)"
+      if echo "$LC" | grep -E "LC_DYLD_CHAINED_FIXUPS|LC_DYLD_EXPORTS_TRIE"; then echo "::error::linker emitted load commands iOS 6 dyld does not know"; exit 1; fi
 
    - name: Pack .ipa
      run: |
@@ -6148,11 +6360,11 @@ jobs:
       APP="ios/.theos/_/Applications/DonutHLE.app"
       [ -x "$APP/DonutHLE" ] || { echo "::error::$APP/DonutHLE missing"; exit 1; }
       cp -a "$APP" ipa_build/Payload/
-      (cd ipa_build && zip -rq "$GITHUB_WORKSPACE/ios/packages/DonutHLE-armv7-iOS7.ipa" Payload)
+      (cd ipa_build && zip -rq "$GITHUB_WORKSPACE/ios/packages/DonutHLE-armv7-iOS6.ipa" Payload)
 
    - uses: actions/upload-artifact@v4
      with:
-       name: DonutHLE-iOS7-armv7
+       name: DonutHLE-iOS6-armv7
        path: |
         ios/packages/*.ipa
         ios/packages/*.deb
