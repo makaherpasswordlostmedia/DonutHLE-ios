@@ -6223,6 +6223,64 @@ jobs:
       print("android 2.3.6 profile: done")
       PYEOF
 
+   - name: Magma Mobile engine boot (Octopus - skip splash, start MainActivity)
+     run: |
+      set -e
+      cat > /tmp/magma_fix.py <<'__DH_PY_MAGMA__'
+      import sys
+      p = "src/runtime.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_MAGMA" in s:
+          sys.exit(0)
+      anchor = ".or_else(|| match boot_surface_game(&mut vm, &plan.dex) {"
+      if s.count(anchor) != 1 or s.count("fn boot_surface_game(") != 1:
+          sys.exit("magma: anchor missing")
+      s = s.replace(anchor, ".or_else(|| boot_magma_game(&mut vm, &plan.dex, &plan.class_name, activity_object)) // DH_MAGMA\n                    " + anchor, 1)
+      s += """
+      /// DH_MAGMA: Magma Mobile engine. The launcher is a splash screen that starts the game activity from a
+      /// sleeping thread, so start that activity directly. Game$2 (a thread) draws into the SurfaceView.
+      fn boot_magma_game(vm: &mut Vm<'static>, dex: &DexFile, launcher: &str, splash: ObjectId) -> Option<ObjectId> {
+          const SPLASH: &str = "Lcom/magmamobile/game/engine/SplashActivity;";
+          if dex.find_class(launcher)?.super_class.as_deref() != Some(SPLASH) {
+              return None;
+          }
+          let game = format!("{}/activities/MainActivity;", launcher.rsplit_once('/')?.0);
+          dex.find_class(&game)?;
+          // onStop sets mCancel, so the splash thread will not start a second activity.
+          if let Err(error) = vm.run_instance_method(splash, "onStop", Vec::new()) {
+              crate::dhlog::app_log("e", &format!("splash onStop failed: {error}"));
+          }
+          crate::dhlog::phase("boot: Magma splash, starting MainActivity");
+          let activity = vm.alloc_instance(game.clone());
+          let find = |name: &str| dex.methods.iter().position(|m| m.class_name == game && m.name == name);
+          if let Some(init) = find("<init>") {
+              if let Err(error) = vm.run_method(init, vec![VmValue::Object(activity)]) {
+                  crate::dhlog::app_log("e", &format!("MainActivity.<init> failed: {error}"));
+              }
+          }
+          if let Err(error) = vm.run_method(find("onCreate")?, vec![VmValue::Object(activity), VmValue::Null]) {
+              crate::dhlog::app_log("e", &format!("MainActivity.onCreate failed: {error}"));
+              crate::dhlog::set_cause(format!("MainActivity.onCreate failed: {error}"));
+          }
+          let width = vm.framework.gles.framebuffer().width().max(1) as i32;
+          let height = vm.framework.gles.framebuffer().height().max(1) as i32;
+          vm.framework.surface_size = (width, height);
+          vm.run_activity_lifecycle(activity, width, height);
+          if let Err(error) = vm.run_instance_method(activity, "onWindowFocusChanged", vec![VmValue::Int(1)]) {
+              crate::dhlog::app_log("e", &format!("onWindowFocusChanged failed: {error}"));
+          }
+          let view = vm.framework.content_views.get(&activity).copied();
+          if view.is_none() {
+              crate::dhlog::app_log("e", "magma: MainActivity set no content view");
+          }
+          view
+      }
+      """
+      open(p, "w", encoding="utf-8").write(s)
+      print("magma boot patched")
+      __DH_PY_MAGMA__
+      python3 /tmp/magma_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
