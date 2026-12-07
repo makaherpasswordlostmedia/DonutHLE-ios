@@ -6251,6 +6251,18 @@ jobs:
               crate::dhlog::app_log("e", &format!("splash onStop failed: {error}"));
           }
           crate::dhlog::phase("boot: Magma splash, starting MainActivity");
+          // The manifest's Application (.App) must run first: GameApplication.onCreate fills Game.parameters.
+          let app_class = format!("{}/App;", launcher.rsplit_once('/')?.0);
+          let app = vm.alloc_instance(app_class.clone());
+          if let Some(init) = dex.methods.iter().position(|m| m.class_name == app_class && m.name == "<init>") {
+              if let Err(error) = vm.run_method(init, vec![VmValue::Object(app)]) {
+                  crate::dhlog::app_log("e", &format!("App.<init> failed: {error}"));
+              }
+          }
+          crate::dhlog::phase("boot: Magma App.onCreate");
+          if let Err(error) = vm.run_instance_method(app, "onCreate", Vec::new()) {
+              crate::dhlog::app_log("e", &format!("App.onCreate failed: {error}"));
+          }
           let activity = vm.alloc_instance(game.clone());
           let find = |name: &str| dex.methods.iter().position(|m| m.class_name == game && m.name == name);
           if let Some(init) = find("<init>") {
