@@ -6336,6 +6336,96 @@ jobs:
       __DH_PY_VALUEOF__
       python3 /tmp/valueof_fix.py
 
+   - name: java.lang.Enum ordinal/name and java.util.concurrent.atomic (Magma engine)
+     run: |
+      set -e
+      cat > /tmp/atomic_fix.py <<'__DH_PY_ATOMIC__'
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_ATOMIC_ENUM" in s:
+          sys.exit(0)
+      old = """        crate::dhlog::native_call(class_name, method_name);
+              // DH_MATRIX
+      """
+      new = """        crate::dhlog::native_call(class_name, method_name);
+              // DH_ATOMIC_ENUM: Enum keeps name/ordinal; java.util.concurrent.atomic is a plain field (cooperative VM).
+              if let Some(Value::Object(this)) = args.first() {
+                  let this = *this;
+                  let arg = |i: usize| args.get(i).cloned();
+                  if class_name == "Ljava/lang/Enum;" {
+                      match method_name {
+                          "<init>" => {
+                              self.set_object_field(this, "dh_name", arg(1).unwrap_or(Value::Null));
+                              self.set_object_field(this, "dh_ordinal", arg(2).unwrap_or(Value::Int(0)));
+                              return Ok(Value::Void);
+                          }
+                          "ordinal" => return Ok(Value::Int(self.object_field_int(this, "dh_ordinal").unwrap_or(0))),
+                          "name" => {
+                              let name = self.object_field_string(this, "dh_name").unwrap_or_default();
+                              return Ok(Value::Object(self.alloc_string(name)));
+                          }
+                          _ => {}
+                      }
+                  }
+                  if class_name.starts_with("Ljava/util/concurrent/atomic/Atomic") {
+                      let initial = if class_name.ends_with("Reference;") {
+                          Value::Null
+                      } else if class_name.ends_with("Long;") {
+                          Value::Long(0)
+                      } else {
+                          Value::Int(0)
+                      };
+                      let current = match self.heap_object(this) {
+                          Some(HeapObject::Instance { fields, .. }) => fields.get("dh_atomic").cloned(),
+                          _ => None,
+                      }
+                      .unwrap_or_else(|| initial.clone());
+                      match method_name {
+                          "<init>" => {
+                              // wide (long) arguments are passed as a single value
+                              self.set_object_field(this, "dh_atomic", arg(1).unwrap_or(initial));
+                              return Ok(Value::Void);
+                          }
+                          "get" | "intValue" | "longValue" => return Ok(current),
+                          "set" | "lazySet" => {
+                              self.set_object_field(this, "dh_atomic", arg(1).unwrap_or(initial));
+                              return Ok(Value::Void);
+                          }
+                          "getAndSet" => {
+                              self.set_object_field(this, "dh_atomic", arg(1).unwrap_or(initial));
+                              return Ok(current);
+                          }
+                          "compareAndSet" => {
+                              let same = arg(1).map_or(false, |e| format!("{e:?}") == format!("{current:?}"));
+                              if same {
+                                  self.set_object_field(this, "dh_atomic", arg(2).unwrap_or(initial));
+                              }
+                              return Ok(Value::Int(same as i32));
+                          }
+                          "incrementAndGet" | "decrementAndGet" | "getAndIncrement" | "getAndDecrement" => {
+                              let step: i32 = if method_name.contains("ncrement") { 1 } else { -1 };
+                              let next = match &current {
+                                  Value::Long(v) => Value::Long(v.wrapping_add(step as i64)),
+                                  Value::Int(v) => Value::Int(v.wrapping_add(step)),
+                                  other => other.clone(),
+                              };
+                              self.set_object_field(this, "dh_atomic", next.clone());
+                              return Ok(if method_name.starts_with("getAnd") { current } else { next });
+                          }
+                          _ => {}
+                      }
+                  }
+              }
+              // DH_MATRIX
+      """
+      if s.count(old) != 1:
+          sys.exit("atomic/enum: anchor missing")
+      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+      print("atomic/enum patched")
+      __DH_PY_ATOMIC__
+      python3 /tmp/atomic_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
