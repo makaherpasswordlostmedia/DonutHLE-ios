@@ -6560,6 +6560,149 @@ jobs:
       __DH_PY_OPENFD__
       python3 /tmp/openfd_fix.py
 
+   - name: Asset streams, decodeByteArray, display statics (Magma graphics)
+     run: |
+      set -e
+      cat > /tmp/stream_fix.py <<'__DH_PY_STREAM__'
+      import sys
+      def sub(path, old, new):
+          s = open(path, encoding="utf-8").read()
+          if s.count(old) != 1:
+              sys.exit(f"{path}: anchor missing: {old}")
+          open(path, "w", encoding="utf-8").write(s.replace(old, new, 1))
+
+      if "DH_ASSET_STREAM" in open("src/vm.rs", encoding="utf-8").read():
+          sys.exit(0)
+      sub("src/assets.rs", "    pub fn image_size(&self, path: &str) -> Option<(u32, u32)> {",
+      """    pub fn add_file(&mut self, path: &str, bytes: Vec<u8>) {
+              self.files.insert(normalize(path), bytes);
+          }
+
+          pub fn image_size(&self, path: &str) -> Option<(u32, u32)> {""")
+
+      sub("src/vm.rs", "        // DH_ATOMIC_ENUM:", """        // DH_ASSET_STREAM: AssetManager.open + InputStream.skip/read, BitmapFactory.decodeByteArray (Magma GamePak).
+              if class_name == "Landroid/content/res/AssetManager;" && method_name == "open" {
+                  if matches!(args.get(1), Some(Value::Null) | None) {
+                      return Ok(Value::Null);
+                  }
+                  let name = self.string_arg(args, 1)?;
+                  let stream = self.alloc_instance("Ljava/io/InputStream;");
+                  self.set_object_field(stream, "dh_asset", Value::String(name));
+                  return Ok(Value::Object(stream));
+              }
+              if class_name == "Ljava/io/InputStream;" && matches!(method_name, "skip" | "read" | "close") {
+                  if let Some(Value::Object(stream)) = args.first() {
+                      let stream = *stream;
+                      if let Some(name) = self.object_field_string(stream, "dh_asset") {
+                          if method_name == "close" {
+                              return Ok(Value::Void);
+                          }
+                          let pos = self.object_field_int(stream, "dh_pos").unwrap_or(0).max(0) as usize;
+                          if method_name == "skip" {
+                              let n = match args.get(1) {
+                                  Some(Value::Long(v)) => *v,
+                                  Some(Value::Int(v)) => *v as i64,
+                                  _ => 0,
+                              }
+                              .max(0);
+                              self.set_object_field(stream, "dh_pos", Value::Int((pos as i64 + n) as i32));
+                              return Ok(Value::Long(n));
+                          }
+                          let target = match args.get(1) {
+                              Some(Value::Object(id)) => *id,
+                              _ => return Ok(Value::Int(-1)),
+                          };
+                          let room = match self.heap_object(target) {
+                              Some(HeapObject::Array { values, .. }) => values.len(),
+                              _ => 0,
+                          };
+                          let offset = match args.get(2) { Some(Value::Int(v)) => (*v).max(0) as usize, _ => 0 };
+                          let want = match args.get(3) { Some(Value::Int(v)) => (*v).max(0) as usize, _ => room };
+                          let data = self.framework.assets.as_ref().and_then(|a| a.read(&name)).unwrap_or_default();
+                          let count = want.min(room.saturating_sub(offset)).min(data.len().saturating_sub(pos));
+                          if count == 0 {
+                              return Ok(Value::Int(-1));
+                          }
+                          if let Some(HeapObject::Array { values, .. }) = self.heap.get_mut(target as usize) {
+                              for i in 0..count {
+                                  values[offset + i] = Value::Int(data[pos + i] as i8 as i32);
+                              }
+                          }
+                          self.set_object_field(stream, "dh_pos", Value::Int((pos + count) as i32));
+                          return Ok(Value::Int(count as i32));
+                      }
+                  }
+              }
+              if class_name == "Landroid/graphics/BitmapFactory;" && method_name == "decodeByteArray" {
+                  let offset = match args.get(1) { Some(Value::Int(v)) => (*v).max(0) as usize, _ => 0 };
+                  let length = match args.get(2) { Some(Value::Int(v)) => (*v).max(0) as usize, _ => 0 };
+                  let (bytes, id): (Vec<u8>, ObjectId) = match args.first() {
+                      Some(Value::Object(id)) => match self.heap_object(*id) {
+                          Some(HeapObject::Array { values, .. }) => (
+                              values.iter().skip(offset).take(length)
+                                  .map(|v| match v { Value::Int(b) => *b as u8, _ => 0 })
+                                  .collect(),
+                              *id,
+                          ),
+                          _ => return Ok(Value::Null),
+                      },
+                      _ => return Ok(Value::Null),
+                  };
+                  let jpeg = bytes.starts_with(&[0xff, 0xd8]);
+                  let path = format!("dh_mem/{id}_{offset}.{}", if jpeg { "jpg" } else { "png" });
+                  let size = match self.framework.assets.as_mut() {
+                      Some(assets) => {
+                          assets.add_file(&path, bytes);
+                          assets.image(&path).ok().map(|i| (i.width, i.height))
+                      }
+                      None => None,
+                  };
+                  return Ok(match size {
+                      Some((w, h)) => {
+                          let bitmap = self.alloc_bitmap(w as i32, h as i32);
+                          self.set_object_field(bitmap, "path", Value::String(path));
+                          Value::Object(bitmap)
+                      }
+                      None => Value::Null,
+                  });
+              }
+              if class_name == "Landroid/text/TextUtils;" && method_name == "isEmpty" {
+                  let empty = match args.first() {
+                      Some(Value::String(t)) => t.is_empty(),
+                      Some(Value::Object(id)) => matches!(self.heap_object(*id), Some(HeapObject::String(t)) if t.is_empty()),
+                      _ => true,
+                  };
+                  return Ok(Value::Int(empty as i32));
+              }
+              if class_name == "Landroid/webkit/WebView;" && matches!(method_name, "loadDataWithBaseURL" | "loadData" | "loadUrl") {
+                  return Ok(Value::Void);
+              }
+      """ + "        // DH_ATOMIC_ENUM:")
+
+      # Point fields are stored under their full dex key.
+      sub("src/vm.rs", 'self.set_object_field(*point, "x", Value::Int(w));', 'self.set_object_field(*point, "Landroid/graphics/Point;->x:I", Value::Int(w));')
+      sub("src/vm.rs", 'self.set_object_field(*point, "y", Value::Int(h));', 'self.set_object_field(*point, "Landroid/graphics/Point;->y:I", Value::Int(h));')
+
+      sub("src/vm.rs", "    pub fn run_method(&mut self, method_index: usize, args: Vec<Value>) -> Result<Value, VmError> {",
+      """    pub fn dh_set_static_int(&mut self, class_name: &str, name: &str, value: i32) {
+              let found = self.dex.fields.iter().position(|f| f.class_name == class_name && f.name == name);
+              if let Some(key) = found.and_then(|i| self.dex.field_key(i)) {
+                  self.static_fields.insert(key, Value::Int(value));
+              }
+          }
+
+          pub fn run_method(&mut self, method_index: usize, args: Vec<Value>) -> Result<Value, VmError> {""")
+
+      sub("src/runtime.rs", "    vm.run_activity_lifecycle(activity, width, height);\n    if let Err(error) = vm.run_instance_method(activity, \"onWindowFocusChanged\"",
+      """    // surfaceChanged compares these before it marks the engine ready.
+          vm.dh_set_static_int("Lcom/magmamobile/game/engine/Game;", "displayWidth", width);
+          vm.dh_set_static_int("Lcom/magmamobile/game/engine/Game;", "displayHeight", height);
+          vm.run_activity_lifecycle(activity, width, height);
+          if let Err(error) = vm.run_instance_method(activity, "onWindowFocusChanged\"""")
+      print("asset streams patched")
+      __DH_PY_STREAM__
+      python3 /tmp/stream_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
