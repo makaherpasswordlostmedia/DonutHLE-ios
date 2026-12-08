@@ -6529,6 +6529,37 @@ jobs:
       __DH_PY_BINDER__
       python3 /tmp/binder_fix.py
 
+   - name: AssetManager.openFd for SoundPool (Magma GamePak)
+     run: |
+      set -e
+      cat > /tmp/openfd_fix.py <<'__DH_PY_OPENFD__'
+      import sys
+      v = "src/vm.rs"
+      s = open(v, encoding="utf-8").read()
+      if "DH_OPENFD" in s:
+          sys.exit(0)
+      old = "        // DH_ATOMIC_ENUM:"
+      new = """        // DH_OPENFD: Magma GamePak.getSound feeds an AssetFileDescriptor to SoundPool.load (silent shim).
+              if class_name == "Landroid/content/res/AssetManager;" && method_name == "openFd" {
+                  return Ok(Value::Object(self.alloc_instance("Landroid/content/res/AssetFileDescriptor;")));
+              }
+              if class_name == "Landroid/content/res/AssetFileDescriptor;" {
+                  match method_name {
+                      "getFileDescriptor" => return Ok(Value::Object(self.alloc_instance("Ljava/io/FileDescriptor;"))),
+                      "getStartOffset" => return Ok(Value::Long(0)),
+                      "getLength" | "getDeclaredLength" => return Ok(Value::Long(-1)),
+                      "close" => return Ok(Value::Void),
+                      _ => {}
+                  }
+              }
+      """
+      if s.count(old) != 1:
+          sys.exit("openFd: anchor missing")
+      open(v, "w", encoding="utf-8").write(s.replace(old, new + old, 1))
+      print("openFd patched")
+      __DH_PY_OPENFD__
+      python3 /tmp/openfd_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
