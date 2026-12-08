@@ -6426,6 +6426,66 @@ jobs:
       __DH_PY_ATOMIC__
       python3 /tmp/atomic_fix.py
 
+   - name: Static field reflection and version-string replaceAll (Magma GamePak)
+     run: |
+      set -e
+      cat > /tmp/reflect_fix.py <<'__DH_PY_REFLECT__'
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_STATIC_REFLECT" in s:
+          sys.exit(0)
+      old = """        // DH_ATOMIC_ENUM:"""
+      new = """              // DH_STATIC_REFLECT: Class.getField(name) + Field.get(null) for static fields (GamePak reads K.OFFSETS/K.SIZES).
+              if class_name == "Ljava/lang/Class;" && matches!(method_name, "getField" | "getDeclaredField") {
+                  let receiver = object_arg(args, 0)?;
+                  let owner = match self.heap_object(receiver) {
+                      Some(HeapObject::Class(name)) => name.clone(),
+                      _ => String::new(),
+                  };
+                  let wanted = self.string_arg(args, 1)?;
+                  let found = self.dex.fields.iter().position(|f| f.class_name == owner && f.name == wanted);
+                  let key = found.and_then(|i| self.dex.field_key(i));
+                  let key = match key {
+                      Some(key) => key,
+                      None => return Err(self.error(0, 0, format!("NoSuchFieldException: {owner}->{wanted}"))),
+                  };
+                  let field = self.alloc_instance("Ljava/lang/reflect/Field;");
+                  self.set_object_field(field, "name", Value::String(wanted));
+                  self.set_object_field(field, "dh_owner", Value::String(owner));
+                  self.set_object_field(field, "dh_key", Value::String(key));
+                  return Ok(Value::Object(field));
+              }
+              if class_name == "Ljava/lang/reflect/Field;" && method_name == "get" {
+                  let receiver = object_arg(args, 0)?;
+                  if let Some(key) = self.object_field_string(receiver, "dh_key") {
+                      let owner = self.object_field_string(receiver, "dh_owner").unwrap_or_default();
+                      self.ensure_class_initialized(&owner)?;
+                      return Ok(self.static_fields.get(&key).cloned().unwrap_or(Value::Null));
+                  }
+              }
+              // Google Analytics formats its version number with this one regex.
+              if class_name == "Ljava/lang/String;" && method_name == "replaceAll" {
+                  let pattern = self.string_arg(args, 1)?;
+                  if pattern.contains("d+)(") && self.string_arg(args, 2)? == "$1.$2.$3" {
+                      let text = self.string_arg(args, 0)?;
+                      let n = text.len();
+                      let out = if n >= 4 && text.bytes().all(|b| b.is_ascii_digit()) {
+                          format!("{}.{}.{}", &text[..n - 3], &text[n - 3..n - 2], &text[n - 2..])
+                      } else {
+                          text
+                      };
+                      return Ok(Value::Object(self.alloc_string(out)));
+                  }
+              }
+      """ + old
+      if s.count(old) != 1:
+          sys.exit("reflect: anchor missing")
+      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+      print("static reflection patched")
+      __DH_PY_REFLECT__
+      python3 /tmp/reflect_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
