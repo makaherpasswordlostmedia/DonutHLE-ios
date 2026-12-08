@@ -6757,6 +6757,43 @@ jobs:
       __DH_PY_SPLIT__
       python3 /tmp/split_fix.py
 
+   - name: Magma portrait screen and no news thread
+     run: |
+      set -e
+      cat > /tmp/portrait_fix.py <<'__DH_PY_PORTRAIT__'
+      import sys
+      def sub(path, old, new):
+          s = open(path, encoding="utf-8").read()
+          if s.count(old) != 1:
+              sys.exit(f"{path}: anchor missing: {old}")
+          open(path, "w", encoding="utf-8").write(s.replace(old, new, 1))
+
+      if "DH_MAGMA_PORTRAIT" in open("src/runtime.rs", encoding="utf-8").read():
+          sys.exit(0)
+      # Magma Octopus is a portrait 320x480 game; the default virtual screen is landscape.
+      sub("src/runtime.rs", """    let width = vm.framework.gles.framebuffer().width().max(1) as i32;
+          let height = vm.framework.gles.framebuffer().height().max(1) as i32;
+          vm.framework.surface_size = (width, height);
+          // The manifest's Application""",
+      """    // DH_MAGMA_PORTRAIT
+          vm.framework.gles = crate::HostGles::new(crate::VirtualScreen { width: 320, height: 480 });
+          let width = 320;
+          let height = 480;
+          vm.framework.surface_size = (width, height);
+          // The manifest's Application""")
+      # The news/ads downloader has no network here and only raises the error banner.
+      sub("src/vm.rs", """                    let thread = object_arg(args, 0)?;
+                          if !self.started_threads.contains(&thread) {
+                              self.started_threads.push(thread);""",
+      """                    let thread = object_arg(args, 0)?;
+                          let news = matches!(self.heap_object(thread),
+                              Some(HeapObject::Instance { class_name, .. }) if class_name.starts_with("Lcom/magmamobile/mmusia/"));
+                          if !news && !self.started_threads.contains(&thread) {
+                              self.started_threads.push(thread);""")
+      print("portrait + mmusia patched")
+      __DH_PY_PORTRAIT__
+      python3 /tmp/portrait_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
