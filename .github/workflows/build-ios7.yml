@@ -6293,6 +6293,49 @@ jobs:
       __DH_PY_MAGMA__
       python3 /tmp/magma_fix.py
 
+   - name: Integer/Long/Float.valueOf(String) parses the text (Magma GameApplication.onCreate)
+     run: |
+      set -e
+      cat > /tmp/valueof_fix.py <<'__DH_PY_VALUEOF__'
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_VALUEOF_STRING" in s:
+          sys.exit(0)
+      old = """                "valueOf" => {
+                          let value = args.first().cloned().unwrap_or(Value::Int(0));
+                          return Ok(Value::Object(self.alloc(HeapObject::Boxed(value))));
+      """
+      new = """                "valueOf" => {
+                          let mut value = args.first().cloned().unwrap_or(Value::Int(0));
+                          // DH_VALUEOF_STRING: Integer.valueOf("10") must parse, not box the text.
+                          let text = match &value {
+                              Value::String(text) => Some(text.clone()),
+                              Value::Object(id) => match self.heap_object(*id) {
+                                  Some(HeapObject::String(text)) => Some(text.clone()),
+                                  _ => None,
+                              },
+                              _ => None,
+                          };
+                          if let Some(text) = text {
+                              let parsed = match &class_name[..] {
+                                  "Ljava/lang/Integer;" => text.parse::<i32>().ok().map(Value::Int),
+                                  "Ljava/lang/Long;" => text.parse::<i64>().ok().map(Value::Long),
+                                  "Ljava/lang/Float;" => text.trim().parse::<f32>().ok().map(Value::Float),
+                                  "Ljava/lang/Double;" => text.trim().parse::<f64>().ok().map(Value::Double),
+                                  _ => Some(Value::Int(text.eq_ignore_ascii_case("true") as i32)),
+                              };
+                              value = parsed.ok_or_else(|| self.error(0, 0, format!("NumberFormatException: {text:?}")))?;
+                          }
+                          return Ok(Value::Object(self.alloc(HeapObject::Boxed(value))));
+      """
+      if s.count(old) != 1:
+          sys.exit("valueOf: anchor missing")
+      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+      print("valueOf patched")
+      __DH_PY_VALUEOF__
+      python3 /tmp/valueof_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
