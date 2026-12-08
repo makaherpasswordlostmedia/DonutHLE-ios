@@ -6794,6 +6794,29 @@ jobs:
       __DH_PY_PORTRAIT__
       python3 /tmp/portrait_fix.py
 
+   - name: No Thread.sleep during touch dispatch (Magma menu freeze)
+     run: |
+      set -e
+      cat > /tmp/touch_sleep_fix.py <<'__DH_PY_TSLEEP__'
+      import sys
+      v = "src/vm.rs"
+      s = open(v, encoding="utf-8").read()
+      if "DH_TOUCH_SLEEP" in s:
+          sys.exit(0)
+      old = "        // DH_ATOMIC_ENUM:"
+      new = """        // DH_TOUCH_SLEEP: Magma TouchScreen.ev calls Thread.sleep inside onTouchEvent. On the runner thread
+              // that stalls every frame (~300 ms per touch event), so it returns at once during touch dispatch.
+              if class_name == "Ljava/lang/Thread;" && method_name == "sleep" && self.call_step_limit == TOUCH_STEP_LIMIT {
+                  return Ok(Value::Void);
+              }
+      """
+      if s.count(old) != 1:
+          sys.exit("touch sleep: anchor missing")
+      open(v, "w", encoding="utf-8").write(s.replace(old, new + old, 1))
+      print("touch sleep patched")
+      __DH_PY_TSLEEP__
+      python3 /tmp/touch_sleep_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
