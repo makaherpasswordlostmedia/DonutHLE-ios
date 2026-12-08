@@ -6703,6 +6703,60 @@ jobs:
       __DH_PY_STREAM__
       python3 /tmp/stream_fix.py
 
+   - name: TextUtils.split, UUID, LinkedBlockingQueue (Magma home screen)
+     run: |
+      set -e
+      cat > /tmp/split_fix.py <<'__DH_PY_SPLIT__'
+      import sys
+      v = "src/vm.rs"
+      s = open(v, encoding="utf-8").read()
+      if "DH_SPLIT_UUID" in s:
+          sys.exit(0)
+      old = "        // DH_ATOMIC_ENUM:"
+      new = """        // DH_SPLIT_UUID: Magma Label.setText splits lines; news/analytics threads need UUID and a queue.
+              if class_name == "Landroid/text/TextUtils;" && method_name == "split" {
+                  let text = self.string_arg(args, 0).unwrap_or_default();
+                  // literal delimiters only; "\\\\n" is the escaped regex form of a newline
+                  let raw = self.string_arg(args, 1).unwrap_or_default();
+                  let delim = match raw.as_str() {
+                      "\\\\n" => "\\n".to_string(),
+                      other => other.trim_start_matches('\\\\').to_string(),
+                  };
+                  let parts: Vec<String> = if text.is_empty() {
+                      Vec::new()
+                  } else if delim.is_empty() {
+                      vec![text]
+                  } else {
+                      text.split(delim.as_str()).map(str::to_owned).collect()
+                  };
+                  let mut values = Vec::with_capacity(parts.len());
+                  for part in parts {
+                      values.push(Value::Object(self.alloc_string(part)));
+                  }
+                  return Ok(Value::Object(self.alloc(HeapObject::Array {
+                      component: "Ljava/lang/String;".to_owned(),
+                      values,
+                  })));
+              }
+              if class_name == "Ljava/util/UUID;" {
+                  if method_name == "randomUUID" {
+                      return Ok(Value::Object(self.alloc_instance("Ljava/util/UUID;")));
+                  }
+                  if method_name == "toString" {
+                      return Ok(Value::Object(self.alloc_string("00000000-0000-4000-8000-000000000001")));
+                  }
+              }
+              if class_name == "Ljava/util/concurrent/LinkedBlockingQueue;" && method_name == "<init>" {
+                  return Ok(Value::Void);
+              }
+      """
+      if s.count(old) != 1:
+          sys.exit("split: anchor missing")
+      open(v, "w", encoding="utf-8").write(s.replace(old, new + old, 1))
+      print("split/uuid patched")
+      __DH_PY_SPLIT__
+      python3 /tmp/split_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
