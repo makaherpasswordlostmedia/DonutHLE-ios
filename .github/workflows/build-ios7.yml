@@ -6817,6 +6817,33 @@ jobs:
       __DH_PY_TSLEEP__
       python3 /tmp/touch_sleep_fix.py
 
+   - name: Dispatch touches straight to the game view
+     run: |
+      set -e
+      cat > /tmp/touch_direct_fix.py <<'__DH_PY_TDIRECT__'
+      import sys
+      v = "src/vm.rs"
+      s = open(v, encoding="utf-8").read()
+      if "DH_TOUCH_DIRECT" in s:
+          sys.exit(0)
+      old = """            if target.is_none() {
+                      for id in 0..self.heap.len() as ObjectId {
+                          if ["onTouchEvent", "dispatchTouchEvent"]"""
+      new = """            // DH_TOUCH_DIRECT: use the game view itself; scanning the whole heap per event takes hundreds of ms
+                  // on a 48k-method dex and can pick an unrelated object.
+                  if target.is_none() && self.has_instance_method(view, "onTouchEvent") {
+                      target = Some(view);
+                  }
+                  if target.is_none() {
+                      for id in 0..self.heap.len() as ObjectId {
+                          if ["onTouchEvent", "dispatchTouchEvent"]"""
+      if s.count(old) != 1:
+          sys.exit("touch target: anchor missing")
+      open(v, "w", encoding="utf-8").write(s.replace(old, new, 1))
+      print("direct touch target patched")
+      __DH_PY_TDIRECT__
+      python3 /tmp/touch_direct_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
