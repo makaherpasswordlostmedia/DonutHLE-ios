@@ -6486,6 +6486,49 @@ jobs:
       __DH_PY_REFLECT__
       python3 /tmp/reflect_fix.py
 
+   - name: Binder stubs and display size before Magma onCreate
+     run: |
+      set -e
+      cat > /tmp/binder_fix.py <<'__DH_PY_BINDER__'
+      import sys
+      v = "src/vm.rs"
+      s = open(v, encoding="utf-8").read()
+      if "DH_BINDER_SIZE" not in s:
+          old = "        // DH_ATOMIC_ENUM:"
+          new = """        // DH_BINDER_SIZE: ad SDK creates local Binder stubs; Display.getSize/getRealSize fill a Point.
+              if class_name == "Landroid/os/Binder;" && matches!(method_name, "<init>" | "attachInterface") {
+                  return Ok(Value::Void);
+              }
+              if class_name == "Landroid/view/Display;" && matches!(method_name, "getSize" | "getRealSize") {
+                  if let Some(Value::Object(point)) = args.get(1) {
+                      let (w, h) = (self.framework.surface_size.0.max(1), self.framework.surface_size.1.max(1));
+                      self.set_object_field(*point, "x", Value::Int(w));
+                      self.set_object_field(*point, "y", Value::Int(h));
+                  }
+                  return Ok(Value::Void);
+              }
+      """
+          if s.count(old) != 1:
+              sys.exit("binder: anchor missing")
+          open(v, "w", encoding="utf-8").write(s.replace(old, new + old, 1))
+      r = "src/runtime.rs"
+      s = open(r, encoding="utf-8").read()
+      size = """    let width = vm.framework.gles.framebuffer().width().max(1) as i32;
+          let height = vm.framework.gles.framebuffer().height().max(1) as i32;
+          vm.framework.surface_size = (width, height);
+      """
+      start = s.index("fn boot_magma_game(")
+      head, body = s[:start], s[start:]
+      mark = "    // The manifest's Application"
+      if size not in body or mark not in body:
+          sys.exit("surface size: anchor missing")
+      # the engine reads the display size inside onCreate, so set it first
+      body = body.replace(size, "", 1).replace(mark, size + mark, 1)
+      open(r, "w", encoding="utf-8").write(head + body)
+      print("binder + display size patched")
+      __DH_PY_BINDER__
+      python3 /tmp/binder_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
