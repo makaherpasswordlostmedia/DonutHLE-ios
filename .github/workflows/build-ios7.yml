@@ -6347,6 +6347,131 @@ jobs:
       __DH_PY_MAGMA__
       python3 /tmp/magma_fix.py
 
+   - name: Arrays.sort / Collections.sort(list, Comparator) (Big Fernand Achievement.sortItems)
+     run: |
+      set -e
+      cat > /tmp/sort_fix.py <<'__DH_PY_SORT__'
+      # Big Fernand: "framework method Ljava/util/Arrays;->sort is not implemented" (Achievement.sortItems, Integer[] + CompareItems).
+      # Adds a stable merge sort that calls Comparator.compare through the VM, for Arrays.sort(T[]), (T[], Comparator),
+      # (T[], from, to), (T[], from, to, Comparator) and for Collections.sort(List, Comparator).
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_ARRAYS_SORT" in s:
+          sys.exit(0)
+
+      helper_anchor = "    pub fn run_instance_method(\n"
+      if s.count(helper_anchor) != 1:
+          sys.exit("sort: run_instance_method anchor missing")
+      helper = """    /// DH_ARRAYS_SORT: stable merge sort; the comparator (if any) runs inside the VM, so it may fail.
+          fn dh_sort_values(&mut self, values: Vec<Value>, comparator: Option<ObjectId>) -> Result<Vec<Value>, VmError> {
+              let count = values.len();
+              if count < 2 {
+                  return Ok(values);
+              }
+              let mut items = values;
+              let mut buffer = items.clone();
+              let mut width = 1usize;
+              while width < count {
+                  let mut start = 0usize;
+                  while start < count {
+                      let mid = (start + width).min(count);
+                      let end = (start + 2 * width).min(count);
+                      let (mut left, mut right, mut out) = (start, mid, start);
+                      while left < mid && right < end {
+                          let order = self.dh_compare(&items[left], &items[right], comparator)?;
+                          if order <= 0 {
+                              buffer[out] = items[left].clone();
+                              left += 1;
+                          } else {
+                              buffer[out] = items[right].clone();
+                              right += 1;
+                          }
+                          out += 1;
+                      }
+                      while left < mid {
+                          buffer[out] = items[left].clone();
+                          left += 1;
+                          out += 1;
+                      }
+                      while right < end {
+                          buffer[out] = items[right].clone();
+                          right += 1;
+                          out += 1;
+                      }
+                      start += 2 * width;
+                  }
+                  std::mem::swap(&mut items, &mut buffer);
+                  width *= 2;
+              }
+              Ok(items)
+          }
+
+          fn dh_compare(&mut self, left: &Value, right: &Value, comparator: Option<ObjectId>) -> Result<i32, VmError> {
+              if let Some(comparator) = comparator {
+                  return match self.run_instance_method(comparator, "compare", vec![left.clone(), right.clone()])? {
+                      Value::Int(value) => Ok(value),
+                      Value::Long(value) => Ok(value.signum() as i32),
+                      _ => Ok(0),
+                  };
+              }
+              Ok(match compare_values(left, right, 0, 0) {
+                  Ok(value) => value.cmp(&0) as i32,
+                  Err(_) => value_sort_key(left).cmp(&value_sort_key(right)) as i32,
+              })
+          }
+
+      """
+      s = s.replace(helper_anchor, helper + helper_anchor, 1)
+
+      native_anchor = '        if class_name == "Ljava/util/Collections;" && method_name == "sort" {\n'
+      if s.count(native_anchor) != 1:
+          sys.exit("sort: Collections.sort anchor missing")
+      native = """        if class_name == "Ljava/util/Arrays;" && method_name == "sort" { // DH_ARRAYS_SORT
+                  let target = object_arg(args, 0)?;
+                  let (from, to, comparator_index) = if args.len() >= 3 {
+                      (int_arg(args, 1)?.max(0) as usize, int_arg(args, 2)?.max(0) as usize, 3usize)
+                  } else {
+                      (0usize, usize::MAX, 1usize)
+                  };
+                  let comparator = match args.get(comparator_index) {
+                      Some(Value::Object(id)) => Some(*id),
+                      _ => None,
+                  };
+                  let values = match self.heap_object(target) {
+                      Some(HeapObject::Array { values, .. }) => values.clone(),
+                      _ => return Err(self.error(0, 0, "Arrays.sort target is not an array")),
+                  };
+                  let end = to.min(values.len());
+                  let from = from.min(end);
+                  let sorted = self.dh_sort_values(values[from..end].to_vec(), comparator)?;
+                  if let Some(HeapObject::Array { values, .. }) = self.heap.get_mut(target as usize) {
+                      for (offset, value) in sorted.into_iter().enumerate() {
+                          values[from + offset] = value;
+                      }
+                  }
+                  return Ok(Value::Void);
+              }
+              if class_name == "Ljava/util/Collections;" && method_name == "sort" && matches!(args.get(1), Some(Value::Object(_))) {
+                  let list = object_arg(args, 0)?;
+                  let comparator = object_arg(args, 1).ok();
+                  let values = match self.heap_object(list) {
+                      Some(HeapObject::Collection(values)) => values.clone(),
+                      _ => return Err(self.error(0, 0, "Collections.sort target is not a collection")),
+                  };
+                  let sorted = self.dh_sort_values(values, comparator)?;
+                  if let Some(HeapObject::Collection(target)) = self.heap.get_mut(list as usize) {
+                      *target = sorted;
+                  }
+                  return Ok(Value::Void);
+              }
+      """
+      s = s.replace(native_anchor, native + native_anchor, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("arrays sort patched")
+      __DH_PY_SORT__
+      python3 /tmp/sort_fix.py
+
    - name: Integer/Long/Float.valueOf(String) parses the text (Magma GameApplication.onCreate)
      run: |
       set -e
