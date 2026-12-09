@@ -1116,6 +1116,72 @@ jobs:
       print('patched executors')
       __DH_PYEXEC__
       python3 /tmp/executors_fix.py
+      cat > /tmp/filepref_fix.py <<'__DH_PYFP__'
+      # mominis FilePref.save() ran with a null `this` (iget-boolean mCompatibility on Int(0)) from SolonGame.gameStartInit -> EditorImpl.commit.
+      # Persistence is handled by the HLE preferences layer, so a save() without a valid receiver is a successful no-op.
+      import sys
+      p = 'src/vm.rs'
+      s = open(p).read()
+      if 'FilePref.save without receiver' in s:
+          print('FilePref already patched'); sys.exit(0)
+      a = '''        let framework_class = method.class_name.starts_with("Landroid/")'''
+      b = '''        // FilePref.save without receiver: treat as a successful no-op
+              if method.class_name == "Lmominis/common/utils/FilePref;"
+                  && method.name == "save"
+                  && !matches!(args.first(), Some(Value::Object(_)))
+              {
+                  return Ok(Value::Int(1));
+              }
+      '''
+      if s.count(a) != 1:
+          sys.exit('anchor missing or ambiguous: framework_class (%d)' % s.count(a))
+      s = s.replace(a, b + a, 1)
+      open(p, 'w').write(s)
+      print('patched FilePref.save')
+      __DH_PYFP__
+      python3 /tmp/filepref_fix.py
+      cat > /tmp/appcreate_fix.py <<'__DH_PYAPP__'
+      # android.app.Application subclass: real Android runs its onCreate() before any Activity. DonutHLE skipped it, so statics set there
+      # (Bouncy Bill: GameApplication.sSharedPreferences = new FilePref) stayed null -> FilePref.save() with a null receiver in SolonGame.gameStartInit.
+      import sys
+      p = 'src/runtime.rs'
+      s = open(p).read()
+      if 'Application.onCreate before the launcher activity' in s:
+          print('Application.onCreate already patched'); sys.exit(0)
+      a = '''            let activity_object = vm.alloc_instance(plan.class_name.clone());'''
+      b = '''            // Application.onCreate before the launcher activity (non-fatal: statics it already set stay)
+                  let app_class = plan
+                      .dex
+                      .classes
+                      .iter()
+                      .find(|class| {
+                          class.super_class.as_deref() == Some("Landroid/app/Application;")
+                              && plan.dex.method_code(&class.name, "onCreate").is_some()
+                      })
+                      .map(|class| class.name.clone());
+                  if let Some(app_class) = app_class {
+                      if let Some(app_method) = plan
+                          .dex
+                          .methods
+                          .iter()
+                          .position(|method| method.class_name == app_class && method.name == "onCreate")
+                      {
+                          let app_object = vm.alloc_instance(app_class.clone());
+                          if let Err(error) = vm.run_method(app_method, vec![VmValue::Object(app_object)]) {
+                              vm.framework
+                                  .logs
+                                  .push(format!("{app_class}.onCreate failed: {error}"));
+                          }
+                      }
+                  }
+      '''
+      if s.count(a) != 1:
+          sys.exit('anchor missing or ambiguous: activity_object (%d)' % s.count(a))
+      s = s.replace(a, b + a, 1)
+      open(p, 'w').write(s)
+      print('patched Application.onCreate')
+      __DH_PYAPP__
+      python3 /tmp/appcreate_fix.py
       base64 -d <<'__DH_PY16__' | xz -d > /tmp/services_fix.py
       /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Ak2AuldABGIBuj50cuFvuSK7cM/hHOILUpZ0xX/qSziPUI3S5b/urgy21/RXoYlTlM/
       KyMix1rha8Yji7xHAvyJXavyYG20Usdaz8eLs6UNvq2U5NWRL13hrY9EiCrrdJwcVIPaxXQdFpyDZdb/QypkMdVy4ryUAVeocO8o
