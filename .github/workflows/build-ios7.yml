@@ -1025,6 +1025,97 @@ jobs:
       print('patched AccountManager')
       __DH_PY15__
       python3 /tmp/account_fix.py
+      cat > /tmp/executors_fix.py <<'__DH_PYEXEC__'
+      # java.util.concurrent executors (SolonGame.<clinit>: "Ljava/util/concurrent/Executors;->newSingleThreadExecutor is not implemented").
+      import sys
+      p = 'src/vm.rs'
+      s = open(p).read()
+      if 'HLE executor: tasks run synchronously' in s:
+          print('executors already patched'); sys.exit(0)
+      a = '''        if class_name == "Ljava/util/Locale;" {'''
+      b = '''        if class_name == "Ljava/util/concurrent/Executors;" {
+                  return match method_name {
+                      "newSingleThreadExecutor"
+                      | "newFixedThreadPool"
+                      | "newCachedThreadPool"
+                      | "newWorkStealingPool"
+                      | "newScheduledThreadPool"
+                      | "newSingleThreadScheduledExecutor" => Ok(Value::Object(
+                          self.alloc_instance("Ljava/util/concurrent/ThreadPoolExecutor;"),
+                      )),
+                      _ => Ok(Value::Void),
+                  };
+              }
+              if matches!(
+                  class_name,
+                  "Ljava/util/concurrent/ExecutorService;"
+                      | "Ljava/util/concurrent/Executor;"
+                      | "Ljava/util/concurrent/ThreadPoolExecutor;"
+                      | "Ljava/util/concurrent/ScheduledExecutorService;"
+                      | "Ljava/util/concurrent/AbstractExecutorService;"
+              ) {
+                  // HLE executor: tasks run synchronously on the calling thread.
+                  return match method_name {
+                      "<init>" | "shutdown" | "<clinit>" => Ok(Value::Void),
+                      "execute" | "submit" | "schedule" => {
+                          if let Some(Value::Object(task)) = args.get(1) {
+                              self.run_runnable(*task);
+                          }
+                          if method_name == "execute" {
+                              Ok(Value::Void)
+                          } else {
+                              Ok(Value::Object(
+                                  self.alloc_instance("Ljava/util/concurrent/FutureTask;"),
+                              ))
+                          }
+                      }
+                      "shutdownNow" => Ok(Value::Object(self.alloc_collection())),
+                      "awaitTermination" | "isShutdown" | "isTerminated" => Ok(Value::Int(1)),
+                      _ => Ok(Value::Void),
+                  };
+              }
+              if matches!(
+                  class_name,
+                  "Ljava/util/concurrent/Future;" | "Ljava/util/concurrent/FutureTask;"
+              ) {
+                  return match method_name {
+                      "get" => Ok(Value::Null),
+                      "isDone" => Ok(Value::Int(1)),
+                      "isCancelled" | "cancel" => Ok(Value::Int(0)),
+                      _ => Ok(Value::Void),
+                  };
+              }
+      '''
+      if a not in s:
+          sys.exit('anchor missing: locale')
+      s = s.replace(a, b + a, 1)
+      h = '''    fn run_runnable(&mut self, task: ObjectId) {
+              let class_name = match self.heap_object(task) {
+                  Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                  _ => return,
+              };
+              if let Some(code) = self.dex.method_code(&class_name, "run").cloned() {
+                  self.call_depth += 1;
+                  let result = self.execute_code(&code, vec![Value::Object(task)]);
+                  self.call_depth -= 1;
+                  if let Err(error) = result {
+                      self.framework.logs.push(format!(
+                          "Runnable.run failed in executor: {}",
+                          error.message
+                      ));
+                  }
+              }
+          }
+
+      '''
+      a2 = '    fn instance_method_index('
+      if s.count(a2) != 1:
+          sys.exit('anchor missing: instance_method_index')
+      s = s.replace(a2, h + a2, 1)
+      open(p, 'w').write(s)
+      print('patched executors')
+      __DH_PYEXEC__
+      python3 /tmp/executors_fix.py
       base64 -d <<'__DH_PY16__' | xz -d > /tmp/services_fix.py
       /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Ak2AuldABGIBuj50cuFvuSK7cM/hHOILUpZ0xX/qSziPUI3S5b/urgy21/RXoYlTlM/
       KyMix1rha8Yji7xHAvyJXavyYG20Usdaz8eLs6UNvq2U5NWRL13hrY9EiCrrdJwcVIPaxXQdFpyDZdb/QypkMdVy4ryUAVeocO8o
