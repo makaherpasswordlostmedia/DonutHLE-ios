@@ -3355,7 +3355,7 @@ jobs:
                   .iter()
                   .position(|method| method.class_name == class && method.name == name)
           };
-          let on_create = find(GAME, "onCreate").ok_or_else(|| "TowerGame.onCreate is not in this dex".to_owned())?;
+          let on_create = find(GAME, "onCreate").ok_or_else(|| "not a Tower Raiders APK (TowerGame.onCreate missing); no known game activity matched".to_owned())?;
           crate::dhlog::phase("boot: launcher has nothing drawable, starting in-game activity TowerGame");
           let activity = vm.alloc_instance(GAME);
           let mut note = String::new();
@@ -6241,11 +6241,63 @@ jobs:
       /// sleeping thread, so start that activity directly. Game$2 (a thread) draws into the SurfaceView.
       fn boot_magma_game(vm: &mut Vm<'static>, dex: &DexFile, launcher: &str, splash: ObjectId) -> Option<ObjectId> {
           const SPLASH: &str = "Lcom/magmamobile/game/engine/SplashActivity;";
-          if dex.find_class(launcher)?.super_class.as_deref() != Some(SPLASH) {
+          // The launcher may extend the splash indirectly, so walk the whole superclass chain.
+          let extends = |class: &str, target: &str| -> bool {
+              let mut current = dex.find_class(class).and_then(|c| c.super_class.clone());
+              let mut guard = 0;
+              while let Some(name) = current {
+                  if name == target {
+                      return true;
+                  }
+                  guard += 1;
+                  if guard > 32 {
+                      break;
+                  }
+                  current = dex.find_class(&name).and_then(|c| c.super_class.clone());
+              }
+              false
+          };
+          if !extends(launcher, SPLASH) {
               return None;
           }
-          let game = format!("{}/activities/MainActivity;", launcher.rsplit_once('/')?.0);
-          dex.find_class(&game)?;
+          // The game activity name differs per title (Octopus: activities/MainActivity), so look it up instead of guessing.
+          let package_dir = launcher.rsplit_once('/')?.0.to_owned();
+          let preferred = [
+              format!("{package_dir}/ActivityGame;"),
+              format!("{package_dir}/activities/MainActivity;"),
+              format!("{package_dir}/MainActivity;"),
+              format!("{package_dir}/activities/GameActivity;"),
+              format!("{package_dir}/GameActivity;"),
+          ];
+          let mut found: Option<String> = preferred
+              .iter()
+              .find(|name| dex.find_class(name.as_str()).is_some())
+              .cloned();
+          if found.is_none() {
+              let mut candidates: Vec<&str> = dex
+                  .classes
+                  .iter()
+                  .map(|c| c.name.as_str())
+                  .filter(|n| {
+                      *n != launcher
+                          && *n != SPLASH
+                          && extends(*n, "Landroid/app/Activity;")
+                          && !extends(*n, SPLASH)
+                          && dex.method_code(*n, "onCreate").is_some()
+                  })
+                  .collect();
+              candidates.sort_by_key(|n| (!n.starts_with(package_dir.as_str()), !n.contains("Main"), n.len()));
+              crate::dhlog::app_log("i", &format!("magma: game activity candidates: {candidates:?}"));
+              found = candidates.first().map(|n| (*n).to_owned());
+          }
+          let game = match found {
+              Some(name) => name,
+              None => {
+                  crate::dhlog::app_log("e", "magma: no game activity found in this dex (launcher is a splash)");
+                  return None;
+              }
+          };
+          crate::dhlog::app_log("i", &format!("magma: game activity = {game}"));
           // onStop sets mCancel, so the splash thread will not start a second activity.
           if let Err(error) = vm.run_instance_method(splash, "onStop", Vec::new()) {
               crate::dhlog::app_log("e", &format!("splash onStop failed: {error}"));
@@ -6260,8 +6312,10 @@ jobs:
               }
           }
           crate::dhlog::phase("boot: Magma App.onCreate");
-          if let Err(error) = vm.run_instance_method(app, "onCreate", Vec::new()) {
-              crate::dhlog::app_log("e", &format!("App.onCreate failed: {error}"));
+          if dex.find_class(&app_class).is_some() {
+              if let Err(error) = vm.run_instance_method(app, "onCreate", Vec::new()) {
+                  crate::dhlog::app_log("e", &format!("App.onCreate failed: {error}"));
+              }
           }
           let activity = vm.alloc_instance(game.clone());
           let find = |name: &str| dex.methods.iter().position(|m| m.class_name == game && m.name == name);
