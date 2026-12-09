@@ -1168,9 +1168,7 @@ jobs:
                       {
                           let app_object = vm.alloc_instance(app_class.clone());
                           if let Err(error) = vm.run_method(app_method, vec![VmValue::Object(app_object)]) {
-                              vm.framework
-                                  .logs
-                                  .push(format!("{app_class}.onCreate failed: {error}"));
+                              crate::dhlog::app_log("e", &format!("{app_class}.onCreate failed: {error}"));
                           }
                       }
                   }
@@ -1182,6 +1180,55 @@ jobs:
       print('patched Application.onCreate')
       __DH_PYAPP__
       python3 /tmp/appcreate_fix.py
+      cat > /tmp/filepref2_fix.py <<'__DH_PYFP2__'
+      # Bouncy Bill (Adience SDK + mominis FilePref) boot hardening:
+      #  - com.adience.* (ad SDK, uses ActivityManager/PackageManager internals) is a no-op, calls return 0/false
+      #    (GameApplication.onCreate -> SdkService.isServiceProcess must return false and not die)
+      #  - FilePref.load/loadPrefFile/loadSharedPref/reloadPrefFileIfTimestampChanged are void helpers that read the prefs file;
+      #    a failure inside them (or a null receiver) must not kill the app -> logged and skipped
+      import sys
+      p = 'src/vm.rs'
+      s = open(p).read()
+      if 'FilePref helpers are non-fatal' in s:
+          print('FilePref helpers already patched'); sys.exit(0)
+      a = '''        let framework_class = method.class_name.starts_with("Landroid/")'''
+      b = '''        // adience SDK: no-op, returns 0/false
+              if method.class_name.starts_with("Lcom/adience/") {
+                  return Ok(Value::Int(0));
+              }
+              // FilePref helpers are non-fatal
+              if method.class_name == "Lmominis/common/utils/FilePref;"
+                  && matches!(
+                      method.name.as_str(),
+                      "load" | "loadPrefFile" | "loadSharedPref" | "reloadPrefFileIfTimestampChanged"
+                  )
+              {
+                  if !matches!(args.first(), Some(Value::Object(_))) {
+                      return Ok(Value::Void);
+                  }
+                  if let Some(code) = self.dex.method_code_by_index(method_index).cloned() {
+                      self.call_depth += 1;
+                      let result = self.execute_code(&code, args);
+                      self.call_depth -= 1;
+                      return Ok(match result {
+                          Ok(value) => value,
+                          Err(error) => {
+                              self.framework
+                                  .logs
+                                  .push(format!("FilePref.{} failed: {}", method.name, error.message));
+                              Value::Void
+                          }
+                      });
+                  }
+              }
+      '''
+      if s.count(a) != 1:
+          sys.exit('anchor missing or ambiguous: framework_class (%d)' % s.count(a))
+      s = s.replace(a, b + a, 1)
+      open(p, 'w').write(s)
+      print('patched adience + FilePref helpers')
+      __DH_PYFP2__
+      python3 /tmp/filepref2_fix.py
       base64 -d <<'__DH_PY16__' | xz -d > /tmp/services_fix.py
       /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Ak2AuldABGIBuj50cuFvuSK7cM/hHOILUpZ0xX/qSziPUI3S5b/urgy21/RXoYlTlM/
       KyMix1rha8Yji7xHAvyJXavyYG20Usdaz8eLs6UNvq2U5NWRL13hrY9EiCrrdJwcVIPaxXQdFpyDZdb/QypkMdVy4ryUAVeocO8o
