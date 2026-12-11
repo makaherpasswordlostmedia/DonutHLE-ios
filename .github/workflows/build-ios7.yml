@@ -7788,6 +7788,31 @@ jobs:
       __DH_PY_TDIRECT__
       python3 /tmp/touch_direct_fix.py
 
+   - name: Context.getFileStreamPath (Bouncy Bill - mominis FilePref.save got a null File and died in File.getName)
+     run: |
+      set -e
+      cat > /tmp/filestreampath_fix.py <<'__DH_PY_FSP__'
+      import sys
+      v = "src/vm.rs"
+      s = open(v, encoding="utf-8").read()
+      if "DH_FILESTREAMPATH" in s:
+          sys.exit(0)
+      old = """            "getPackageCodePath" | "getPackageResourcePath" => {"""
+      new = """            // DH_FILESTREAMPATH: Context.getFileStreamPath(name) used to fall through to Void, so mominis FilePref
+                  // kept a null File and FilePref.save() died in File.getName.
+                  "getFileStreamPath" => {
+                      let name = self.string_arg(args, 1).unwrap_or_default();
+                      let path = format!("/data/data/{package}/files/{name}");
+                      return Some(Value::Object(self.alloc_file(path)));
+                  }
+      """
+      if s.count(old) != 1:
+          sys.exit("getFileStreamPath: anchor missing or ambiguous (%d)" % s.count(old))
+      open(v, "w", encoding="utf-8").write(s.replace(old, new + old, 1))
+      print("getFileStreamPath patched")
+      __DH_PY_FSP__
+      python3 /tmp/filestreampath_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
