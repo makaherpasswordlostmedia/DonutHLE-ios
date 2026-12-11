@@ -1206,7 +1206,8 @@ jobs:
                   if !matches!(args.first(), Some(Value::Object(_))) {
                       return Ok(Value::Void);
                   }
-                  if let Some(code) = self.dex.method_code_by_index(method_index).cloned() {
+                  let helper_code = self.dex.method_code_by_index(method_index).cloned();
+                  if let Some(code) = helper_code {
                       self.call_depth += 1;
                       let result = self.execute_code(&code, args);
                       self.call_depth -= 1;
