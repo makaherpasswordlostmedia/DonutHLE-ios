@@ -1230,6 +1230,566 @@ jobs:
       print('patched adience + FilePref helpers')
       __DH_PYFP2__
       python3 /tmp/filepref2_fix.py
+      cat > /tmp/jutil_methods.rs <<'__DH_RSJU__'
+          fn jutil_class_kind(class_name: &str) -> u8 {
+              match class_name {
+                  "Ljava/util/HashMap;"
+                  | "Ljava/util/TreeMap;"
+                  | "Ljava/util/LinkedHashMap;"
+                  | "Ljava/util/Hashtable;"
+                  | "Ljava/util/WeakHashMap;"
+                  | "Ljava/util/concurrent/ConcurrentHashMap;" => 1,
+                  "Ljava/util/HashSet;" | "Ljava/util/TreeSet;" | "Ljava/util/LinkedHashSet;" => 2,
+                  "Ljava/util/Iterator;" => 3,
+                  "Ljava/util/Map$Entry;" => 4,
+                  _ => 0,
+              }
+          }
+
+          fn jutil_kind(&self, id: ObjectId) -> u8 {
+              match self.heap_object(id) {
+                  Some(HeapObject::Instance { class_name, .. }) => Self::jutil_class_kind(class_name),
+                  Some(HeapObject::Collection(_)) => 5,
+                  _ => 0,
+              }
+          }
+
+          fn jutil_sorted(&self, id: ObjectId) -> bool {
+              matches!(
+                  self.heap_object(id),
+                  Some(HeapObject::Instance { class_name, .. }) if class_name.contains("Tree")
+              )
+          }
+
+          fn jutil_init(&mut self, id: ObjectId) {
+              let kind = match self.heap_object(id) {
+                  Some(HeapObject::Instance { class_name, .. }) => Self::jutil_class_kind(class_name),
+                  _ => return,
+              };
+              if kind == 1 {
+                  let keys = self.alloc_collection();
+                  let vals = self.alloc_collection();
+                  self.set_object_field(id, "keys", Value::Object(keys));
+                  self.set_object_field(id, "vals", Value::Object(vals));
+              } else if kind == 2 {
+                  let items = self.alloc_collection();
+                  self.set_object_field(id, "items", Value::Object(items));
+              }
+          }
+
+          fn jutil_new(&mut self, class_name: &str) -> ObjectId {
+              let id = self.alloc_instance(class_name.to_owned());
+              self.jutil_init(id);
+              id
+          }
+
+          fn jutil_norm(&self, value: &Value) -> Value {
+              match value {
+                  Value::Object(id) => match self.heap_object(*id) {
+                      Some(HeapObject::String(text)) => Value::String(text.clone()),
+                      Some(HeapObject::Boxed(inner)) => inner.clone(),
+                      _ => value.clone(),
+                  },
+                  _ => value.clone(),
+              }
+          }
+
+          fn jutil_cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
+              use std::cmp::Ordering;
+              match (a, b) {
+                  (Value::String(x), Value::String(y)) => x.cmp(y),
+                  (Value::Int(x), Value::Int(y)) => x.cmp(y),
+                  (Value::Long(x), Value::Long(y)) => x.cmp(y),
+                  (Value::Int(x), Value::Long(y)) => i64::from(*x).cmp(y),
+                  (Value::Long(x), Value::Int(y)) => x.cmp(&i64::from(*y)),
+                  (Value::Float(x), Value::Float(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+                  (Value::Double(x), Value::Double(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+                  _ => Ordering::Equal,
+              }
+          }
+
+          fn jutil_field(&self, id: ObjectId, name: &str) -> Value {
+              match self.heap_object(id) {
+                  Some(HeapObject::Instance { fields, .. }) => {
+                      fields.get(name).cloned().unwrap_or(Value::Null)
+                  }
+                  _ => Value::Null,
+              }
+          }
+
+          fn jutil_list(&self, id: ObjectId, field: &str) -> Vec<Value> {
+              self.object_field_object(id, field)
+                  .and_then(|inner| match self.heap_object(inner) {
+                      Some(HeapObject::Collection(values)) => Some(values.clone()),
+                      _ => None,
+                  })
+                  .unwrap_or_default()
+          }
+
+          fn jutil_list_mut(&mut self, id: ObjectId, field: &str) -> Option<&mut Vec<Value>> {
+              let inner = self.object_field_object(id, field)?;
+              match self.heap.get_mut(inner as usize) {
+                  Some(HeapObject::Collection(values)) => Some(values),
+                  _ => None,
+              }
+          }
+
+          fn jutil_find(&self, id: ObjectId, field: &str, key: &Value) -> Option<usize> {
+              let wanted = self.jutil_norm(key);
+              let inner = self.object_field_object(id, field)?;
+              match self.heap_object(inner) {
+                  Some(HeapObject::Collection(values)) => values
+                      .iter()
+                      .position(|value| self.jutil_norm(value) == wanted),
+                  _ => None,
+              }
+          }
+
+          fn jutil_map_pairs(&self, id: ObjectId) -> Vec<(Value, Value)> {
+              let keys = self.jutil_list(id, "keys");
+              let vals = self.jutil_list(id, "vals");
+              let mut pairs: Vec<(Value, Value)> = keys.into_iter().zip(vals).collect();
+              if self.jutil_sorted(id) {
+                  pairs.sort_by(|a, b| Self::jutil_cmp(&self.jutil_norm(&a.0), &self.jutil_norm(&b.0)));
+              }
+              pairs
+          }
+
+          fn jutil_map_put(&mut self, id: ObjectId, key: Value, value: Value) -> Value {
+              if let Some(index) = self.jutil_find(id, "keys", &key) {
+                  if let Some(vals) = self.jutil_list_mut(id, "vals") {
+                      if index < vals.len() {
+                          return std::mem::replace(&mut vals[index], value);
+                      }
+                  }
+                  return Value::Null;
+              }
+              if let Some(keys) = self.jutil_list_mut(id, "keys") {
+                  keys.push(key);
+              }
+              if let Some(vals) = self.jutil_list_mut(id, "vals") {
+                  vals.push(value);
+              }
+              Value::Null
+          }
+
+          fn jutil_map_remove(&mut self, id: ObjectId, key: &Value) -> Value {
+              if let Some(index) = self.jutil_find(id, "keys", key) {
+                  if let Some(keys) = self.jutil_list_mut(id, "keys") {
+                      if index < keys.len() {
+                          keys.remove(index);
+                      }
+                  }
+                  if let Some(vals) = self.jutil_list_mut(id, "vals") {
+                      if index < vals.len() {
+                          return vals.remove(index);
+                      }
+                  }
+              }
+              Value::Null
+          }
+
+          fn jutil_set_add(&mut self, id: ObjectId, value: Value) -> bool {
+              if self.jutil_find(id, "items", &value).is_some() {
+                  return false;
+              }
+              if let Some(items) = self.jutil_list_mut(id, "items") {
+                  items.push(value);
+                  return true;
+              }
+              false
+          }
+
+          fn jutil_elements(&self, id: ObjectId) -> Vec<Value> {
+              match self.heap_object(id) {
+                  Some(HeapObject::Collection(values)) => values.clone(),
+                  Some(HeapObject::Instance { class_name, .. })
+                      if Self::jutil_class_kind(class_name) == 2 =>
+                  {
+                      let mut items = self.jutil_list(id, "items");
+                      if self.jutil_sorted(id) {
+                          items.sort_by(|a, b| Self::jutil_cmp(&self.jutil_norm(a), &self.jutil_norm(b)));
+                      }
+                      items
+                  }
+                  _ => Vec::new(),
+              }
+          }
+
+          fn jutil_collection_of(&mut self, values: Vec<Value>) -> ObjectId {
+              let id = self.alloc_collection();
+              if let Some(HeapObject::Collection(items)) = self.heap.get_mut(id as usize) {
+                  *items = values;
+              }
+              id
+          }
+
+          fn jutil_iterator(&mut self, source: ObjectId, owner: Option<ObjectId>) -> ObjectId {
+              let iterator = self.alloc_instance("Ljava/util/Iterator;");
+              let (src, live) = match owner {
+                  Some(_) => {
+                      let snapshot = self.jutil_elements(source);
+                      (self.jutil_collection_of(snapshot), 0)
+                  }
+                  None => (source, 1),
+              };
+              self.set_object_field(iterator, "src", Value::Object(src));
+              self.set_object_field(iterator, "pos", Value::Int(0));
+              self.set_object_field(iterator, "live", Value::Int(live));
+              if let Some(owner) = owner {
+                  self.set_object_field(iterator, "owner", Value::Object(owner));
+              }
+              iterator
+          }
+
+          fn dispatch_jutil(
+              &mut self,
+              class_name: &str,
+              method_name: &str,
+              args: &[Value],
+          ) -> Option<Result<Value, VmError>> {
+              let receiver = match args.first() {
+                  Some(Value::Object(id)) => *id,
+                  _ => return None,
+              };
+              let arg1 = args.get(1).cloned().unwrap_or(Value::Null);
+              if method_name == "<init>" {
+                  let class_kind = Self::jutil_class_kind(class_name);
+                  if class_kind == 1 || class_kind == 2 {
+                      if (receiver as usize) < self.heap.len() {
+                          self.heap[receiver as usize] = HeapObject::Instance {
+                              class_name: class_name.to_owned(),
+                              fields: HashMap::new(),
+                          };
+                          self.jutil_init(receiver);
+                          if let Value::Object(source) = arg1 {
+                              let source_kind = self.jutil_kind(source);
+                              if class_kind == 1 && source_kind == 1 {
+                                  for (key, value) in self.jutil_map_pairs(source) {
+                                      self.jutil_map_put(receiver, key, value);
+                                  }
+                              } else if class_kind == 2 && (source_kind == 2 || source_kind == 5) {
+                                  for value in self.jutil_elements(source) {
+                                      self.jutil_set_add(receiver, value);
+                                  }
+                              }
+                          }
+                      }
+                      return Some(Ok(Value::Void));
+                  }
+                  if matches!(
+                      class_name,
+                      "Ljava/util/ArrayList;" | "Ljava/util/LinkedList;" | "Ljava/util/Vector;"
+                  ) {
+                      if let Value::Object(source) = arg1 {
+                          let source_kind = self.jutil_kind(source);
+                          if (source_kind == 2 || source_kind == 5)
+                              && (receiver as usize) < self.heap.len()
+                          {
+                              let items = self.jutil_elements(source);
+                              self.heap[receiver as usize] = HeapObject::Collection(items);
+                              return Some(Ok(Value::Void));
+                          }
+                      }
+                  }
+                  return None;
+              }
+              let truth = |flag: bool| Some(Ok(Value::Int(i32::from(flag))));
+              match self.jutil_kind(receiver) {
+                  1 => match method_name {
+                      "put" => {
+                          let value = args.get(2).cloned().unwrap_or(Value::Null);
+                          Some(Ok(self.jutil_map_put(receiver, arg1, value)))
+                      }
+                      "putIfAbsent" => {
+                          if let Some(index) = self.jutil_find(receiver, "keys", &arg1) {
+                              let vals = self.jutil_list(receiver, "vals");
+                              return Some(Ok(vals.get(index).cloned().unwrap_or(Value::Null)));
+                          }
+                          let value = args.get(2).cloned().unwrap_or(Value::Null);
+                          self.jutil_map_put(receiver, arg1, value);
+                          Some(Ok(Value::Null))
+                      }
+                      "get" | "getOrDefault" => {
+                          let fallback = if method_name == "getOrDefault" {
+                              args.get(2).cloned().unwrap_or(Value::Null)
+                          } else {
+                              Value::Null
+                          };
+                          Some(Ok(match self.jutil_find(receiver, "keys", &arg1) {
+                              Some(index) => self
+                                  .jutil_list(receiver, "vals")
+                                  .get(index)
+                                  .cloned()
+                                  .unwrap_or(fallback),
+                              None => fallback,
+                          }))
+                      }
+                      "containsKey" => truth(self.jutil_find(receiver, "keys", &arg1).is_some()),
+                      "containsValue" => truth(self.jutil_find(receiver, "vals", &arg1).is_some()),
+                      "remove" => Some(Ok(self.jutil_map_remove(receiver, &arg1))),
+                      "size" => Some(Ok(Value::Int(self.jutil_list(receiver, "keys").len() as i32))),
+                      "isEmpty" => truth(self.jutil_list(receiver, "keys").is_empty()),
+                      "clear" => {
+                          if let Some(keys) = self.jutil_list_mut(receiver, "keys") {
+                              keys.clear();
+                          }
+                          if let Some(vals) = self.jutil_list_mut(receiver, "vals") {
+                              vals.clear();
+                          }
+                          Some(Ok(Value::Void))
+                      }
+                      "putAll" => {
+                          if let Value::Object(source) = arg1 {
+                              if self.jutil_kind(source) == 1 {
+                                  for (key, value) in self.jutil_map_pairs(source) {
+                                      self.jutil_map_put(receiver, key, value);
+                                  }
+                              }
+                          }
+                          Some(Ok(Value::Void))
+                      }
+                      "keySet" | "navigableKeySet" => {
+                          let set = self.jutil_new("Ljava/util/LinkedHashSet;");
+                          for (key, _) in self.jutil_map_pairs(receiver) {
+                              self.jutil_set_add(set, key);
+                          }
+                          Some(Ok(Value::Object(set)))
+                      }
+                      "values" => {
+                          let values = self
+                              .jutil_map_pairs(receiver)
+                              .into_iter()
+                              .map(|(_, value)| value)
+                              .collect();
+                          Some(Ok(Value::Object(self.jutil_collection_of(values))))
+                      }
+                      "entrySet" => {
+                          let set = self.jutil_new("Ljava/util/LinkedHashSet;");
+                          for (key, value) in self.jutil_map_pairs(receiver) {
+                              let entry = self.alloc_instance("Ljava/util/Map$Entry;");
+                              self.set_object_field(entry, "key", key);
+                              self.set_object_field(entry, "value", value);
+                              if let Some(items) = self.jutil_list_mut(set, "items") {
+                                  items.push(Value::Object(entry));
+                              }
+                          }
+                          Some(Ok(Value::Object(set)))
+                      }
+                      _ => None,
+                  },
+                  2 => match method_name {
+                      "add" => {
+                          let added = self.jutil_set_add(receiver, arg1);
+                          truth(added)
+                      }
+                      "contains" => truth(self.jutil_find(receiver, "items", &arg1).is_some()),
+                      "remove" => {
+                          let removed = match self.jutil_find(receiver, "items", &arg1) {
+                              Some(index) => {
+                                  if let Some(items) = self.jutil_list_mut(receiver, "items") {
+                                      if index < items.len() {
+                                          items.remove(index);
+                                      }
+                                  }
+                                  true
+                              }
+                              None => false,
+                          };
+                          truth(removed)
+                      }
+                      "size" => Some(Ok(Value::Int(self.jutil_list(receiver, "items").len() as i32))),
+                      "isEmpty" => truth(self.jutil_list(receiver, "items").is_empty()),
+                      "clear" => {
+                          if let Some(items) = self.jutil_list_mut(receiver, "items") {
+                              items.clear();
+                          }
+                          Some(Ok(Value::Void))
+                      }
+                      "addAll" => {
+                          let mut changed = false;
+                          if let Value::Object(source) = arg1 {
+                              for value in self.jutil_elements(source) {
+                                  changed |= self.jutil_set_add(receiver, value);
+                              }
+                          }
+                          truth(changed)
+                      }
+                      "iterator" => Some(Ok(Value::Object(self.jutil_iterator(receiver, Some(receiver))))),
+                      _ => None,
+                  },
+                  3 => {
+                      let src = self.object_field_object(receiver, "src")?;
+                      let pos = self.object_field_int(receiver, "pos").unwrap_or(0).max(0) as usize;
+                      let length = match self.heap_object(src) {
+                          Some(HeapObject::Collection(values)) => values.len(),
+                          _ => 0,
+                      };
+                      match method_name {
+                          "hasNext" => truth(pos < length),
+                          "next" => {
+                              let value = match self.heap_object(src) {
+                                  Some(HeapObject::Collection(values)) => {
+                                      values.get(pos).cloned().unwrap_or(Value::Null)
+                                  }
+                                  _ => Value::Null,
+                              };
+                              self.set_object_field(receiver, "pos", Value::Int(pos as i32 + 1));
+                              Some(Ok(value))
+                          }
+                          "remove" => {
+                              if pos == 0 {
+                                  return Some(Ok(Value::Void));
+                              }
+                              let live = self.object_field_int(receiver, "live").unwrap_or(0) == 1;
+                              if live {
+                                  if let Some(HeapObject::Collection(values)) =
+                                      self.heap.get_mut(src as usize)
+                                  {
+                                      if pos - 1 < values.len() {
+                                          values.remove(pos - 1);
+                                      }
+                                  }
+                                  self.set_object_field(receiver, "pos", Value::Int(pos as i32 - 1));
+                              } else if let Some(owner) = self.object_field_object(receiver, "owner") {
+                                  let element = match self.heap_object(src) {
+                                      Some(HeapObject::Collection(values)) => {
+                                          values.get(pos - 1).cloned()
+                                      }
+                                      _ => None,
+                                  };
+                                  if let Some(element) = element {
+                                      if let Some(index) = self.jutil_find(owner, "items", &element) {
+                                          if let Some(items) = self.jutil_list_mut(owner, "items") {
+                                              if index < items.len() {
+                                                  items.remove(index);
+                                              }
+                                          }
+                                      }
+                                  }
+                              }
+                              Some(Ok(Value::Void))
+                          }
+                          _ => None,
+                      }
+                  }
+                  4 => match method_name {
+                      "getKey" => Some(Ok(self.jutil_field(receiver, "key"))),
+                      "getValue" => Some(Ok(self.jutil_field(receiver, "value"))),
+                      "setValue" => {
+                          let old = self.jutil_field(receiver, "value");
+                          self.set_object_field(receiver, "value", arg1);
+                          Some(Ok(old))
+                      }
+                      _ => None,
+                  },
+                  5 => match method_name {
+                      "iterator" | "listIterator" => {
+                          Some(Ok(Value::Object(self.jutil_iterator(receiver, None))))
+                      }
+                      "contains" | "indexOf" | "lastIndexOf" => {
+                          let wanted = self.jutil_norm(&arg1);
+                          let items = self.jutil_list_all(receiver);
+                          let index = if method_name == "lastIndexOf" {
+                              items.iter().rposition(|value| self.jutil_norm(value) == wanted)
+                          } else {
+                              items.iter().position(|value| self.jutil_norm(value) == wanted)
+                          };
+                          Some(Ok(if method_name == "contains" {
+                              Value::Int(i32::from(index.is_some()))
+                          } else {
+                              Value::Int(index.map_or(-1, |value| value as i32))
+                          }))
+                      }
+                      "remove" => {
+                          let index = match &arg1 {
+                              Value::Int(index) => Some(*index as usize),
+                              other => {
+                                  let wanted = self.jutil_norm(other);
+                                  self.jutil_list_all(receiver)
+                                      .iter()
+                                      .position(|value| self.jutil_norm(value) == wanted)
+                              }
+                          };
+                          let by_index = matches!(arg1, Value::Int(_));
+                          let removed = match (index, self.heap.get_mut(receiver as usize)) {
+                              (Some(index), Some(HeapObject::Collection(values))) if index < values.len() => {
+                                  Some(values.remove(index))
+                              }
+                              _ => None,
+                          };
+                          Some(Ok(if by_index {
+                              removed.unwrap_or(Value::Null)
+                          } else {
+                              Value::Int(i32::from(removed.is_some()))
+                          }))
+                      }
+                      "set" => {
+                          let index = match arg1 {
+                              Value::Int(index) => index as usize,
+                              _ => return None,
+                          };
+                          let value = args.get(2).cloned().unwrap_or(Value::Null);
+                          if let Some(HeapObject::Collection(values)) = self.heap.get_mut(receiver as usize)
+                          {
+                              if index < values.len() {
+                                  return Some(Ok(std::mem::replace(&mut values[index], value)));
+                              }
+                          }
+                          Some(Ok(Value::Null))
+                      }
+                      "addAll" => {
+                          let source = match arg1 {
+                              Value::Object(source) => source,
+                              _ => return None,
+                          };
+                          let extra = self.jutil_elements(source);
+                          let changed = !extra.is_empty();
+                          if let Some(HeapObject::Collection(values)) = self.heap.get_mut(receiver as usize)
+                          {
+                              values.extend(extra);
+                          }
+                          truth(changed)
+                      }
+                      _ => None,
+                  },
+                  _ => None,
+              }
+          }
+
+          fn jutil_list_all(&self, id: ObjectId) -> Vec<Value> {
+              match self.heap_object(id) {
+                  Some(HeapObject::Collection(values)) => values.clone(),
+                  _ => Vec::new(),
+              }
+          }
+      __DH_RSJU__
+      cat > /tmp/jutil_fix.py <<'__DH_PYJU__'
+      # java.util collections: the VM only had a bare Collection(Vec) for ArrayList/HashMap (no put/get/containsKey, no iterators, no sets).
+      # mominis FilePref keeps its data in a TreeMap -> FilePref.contains() died in Map.containsKey. Real Map/Set/Iterator/Entry support:
+      #  HashMap/TreeMap/LinkedHashMap/Hashtable/ConcurrentHashMap, HashSet/TreeSet/LinkedHashSet, Iterator, Map.Entry, List.iterator/contains/indexOf/remove/set/addAll
+      import sys
+      p = 'src/vm.rs'
+      s = open(p).read()
+      if 'fn dispatch_jutil' in s:
+          print('jutil already patched'); sys.exit(0)
+      methods = open('/tmp/jutil_methods.rs').read()
+      a = '    fn instance_method_index('
+      if s.count(a) != 1:
+          sys.exit('anchor missing or ambiguous: instance_method_index (%d)' % s.count(a))
+      s = s.replace(a, methods + '\n' + a, 1)
+      a2 = '''        if class_name == "Ljava/util/Locale;" {'''
+      b2 = '''        if let Some(jutil_result) = self.dispatch_jutil(class_name, method_name, args) {
+                  return jutil_result;
+              }
+      '''
+      if s.count(a2) < 1:
+          sys.exit('anchor missing: locale')
+      s = s.replace(a2, b2 + a2, 1)
+      open(p, 'w').write(s)
+      print('patched java.util collections')
+      __DH_PYJU__
+      python3 /tmp/jutil_fix.py
       base64 -d <<'__DH_PY16__' | xz -d > /tmp/services_fix.py
       /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Ak2AuldABGIBuj50cuFvuSK7cM/hHOILUpZ0xX/qSziPUI3S5b/urgy21/RXoYlTlM/
       KyMix1rha8Yji7xHAvyJXavyYG20Usdaz8eLs6UNvq2U5NWRL13hrY9EiCrrdJwcVIPaxXQdFpyDZdb/QypkMdVy4ryUAVeocO8o
