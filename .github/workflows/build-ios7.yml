@@ -4313,6 +4313,86 @@ jobs:
       __DH_PY_TZ__
       python3 /tmp/timezone_fix.py
 
+   - name: StackTrace shim (Bouncy Bill - AndroidLog clinit needs Thread.getStackTrace to return an array of StackTraceElement)
+     run: |
+      set -e
+      cat > /tmp/stacktrace_fix.py <<'__DH_PY_STACKTRACE_SHIM__'
+      # Bouncy Bill World Cup: "opcode 0x21: value in v1 is not an object: Void in Lcom/mominis/platform/AndroidLog;->
+      # countImplementationGarbageStackFrames" (AndroidLog.<clinit>, reached through PlatformFactory.<init> from gameStartInit).
+      # Thread.currentThread().getStackTrace() fell through the Thread shim and came back as Void, so array-length failed.
+      # This returns a plausible frame array (the game looks for the frame named countImplementationGarbageStackFrames and
+      # uses its index to skip logger frames) and implements the StackTraceElement getters.
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_STACKTRACE" in s:
+          print("stacktrace already patched"); sys.exit(0)
+      anchor = '        if class_name == "Landroid/os/Vibrator;" {'
+      if s.count(anchor) != 1:
+          sys.exit("anchor missing or ambiguous (%d): Vibrator" % s.count(anchor))
+      stub = '''        // DH_STACKTRACE: Thread/Throwable.getStackTrace() and java.lang.StackTraceElement
+              if method_name == "getStackTrace" && class_name.starts_with("Ljava/lang/") {
+                  let frames: [(&str, &str, &str, i32); 5] = [
+                      ("dalvik.system.VMStack", "getThreadStackTrace", "VMStack.java", -2),
+                      ("java.lang.Thread", "getStackTrace", "Thread.java", 599),
+                      ("com.mominis.platform.AndroidLog", "countImplementationGarbageStackFrames", "AndroidLog.java", 1),
+                      ("com.mominis.platform.AndroidLog", "<clinit>", "AndroidLog.java", 1),
+                      ("java.lang.Thread", "run", "Thread.java", 856),
+                  ];
+                  let mut values = Vec::new();
+                  for (owner, method, file, line) in frames {
+                      let frame = self.alloc_instance("Ljava/lang/StackTraceElement;");
+                      self.set_object_field(frame, "cls", Value::String(owner.to_owned()));
+                      self.set_object_field(frame, "method", Value::String(method.to_owned()));
+                      self.set_object_field(frame, "file", Value::String(file.to_owned()));
+                      self.set_object_field(frame, "line", Value::Int(line));
+                      values.push(Value::Object(frame));
+                  }
+                  return Ok(Value::Object(self.alloc(HeapObject::Array {
+                      component: "Ljava/lang/StackTraceElement;".to_owned(),
+                      values,
+                  })));
+              }
+              if class_name == "Ljava/lang/StackTraceElement;" {
+                  let receiver = object_arg(args, 0)?;
+                  let text = |vm: &Self, key: &str| vm.object_field_string(receiver, key).unwrap_or_default();
+                  match method_name {
+                      "getMethodName" => {
+                          let value = text(&*self, "method");
+                          return Ok(Value::Object(self.alloc_string(value)));
+                      }
+                      "getClassName" => {
+                          let value = text(&*self, "cls");
+                          return Ok(Value::Object(self.alloc_string(value)));
+                      }
+                      "getFileName" => {
+                          let value = text(&*self, "file");
+                          return Ok(Value::Object(self.alloc_string(value)));
+                      }
+                      "getLineNumber" => {
+                          return Ok(Value::Int(self.object_field_int(receiver, "line").unwrap_or(-1)));
+                      }
+                      "isNativeMethod" => return Ok(Value::Int(0)),
+                      "toString" => {
+                          let value = format!(
+                              "{}.{}({}:{})",
+                              text(&*self, "cls"),
+                              text(&*self, "method"),
+                              text(&*self, "file"),
+                              self.object_field_int(receiver, "line").unwrap_or(-1)
+                          );
+                          return Ok(Value::Object(self.alloc_string(value)));
+                      }
+                      _ => {}
+                  }
+              }
+      '''
+      s = s.replace(anchor, stub + anchor, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("stacktrace patched")
+      __DH_PY_STACKTRACE_SHIM__
+      python3 /tmp/stacktrace_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
