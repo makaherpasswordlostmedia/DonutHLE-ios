@@ -4236,114 +4236,82 @@ jobs:
       __DH_PY_REALIO__
       python3 /tmp/realio_fix.py
 
-   - name: java.util.TimeZone / Date / Calendar / GregorianCalendar / SimpleDateFormat (Bouncy Bill SolonGame.extractFirstLaunchTimezoneOffsetFromUTC)
+   - name: TimeZone / Date shim (Bouncy Bill - SolonGame.extractFirstLaunchTimezoneOffsetFromUTC killed onCreate because TimeZone.getDefault was not implemented)
      run: |
       set -e
-      base64 -d <<'__DH_PY_TIME__' | xz -d > /tmp/timeapi_fix.py
-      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
-      __DH_PY_TIME__
-      python3 /tmp/timeapi_fix.py
-
-   - name: Thread/Throwable.getStackTrace returns an empty array (Bouncy Bill mominis AndroidLog)
-     run: |
-      set -e
-      base64 -d <<'__DH_PY_STK__' | xz -d > /tmp/stacktrace_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ARTAi5dABGIBMjiCin28HgENP04f2kzI5zf8rcluXq15XWyAnVBwax3JrGG+tIqrc9B
-      FZ7PXxEu8FKEGjxRzpCIETmu/C1nhghqN8CGmMmIZfkKCypUYlrGKudjUdqtYVcKsjjTy93B8MWUd6mUKBwZ2V6y4zG5Bwcg2lhi
-      zUKhZ6Wr0hRRcJnOzn8RvGlrgbzaykQKlqSDArhIrnmwaiMkT/At8yb73HmLXPbi7fdLhgKwSanr8VGUnNQ/JTFvDDon2f3k4AKy
-      +OhoKKHAA3WXmMJEkfM4HoBDA41rkrZioLjmQxtZ82JFY5U4AfQ+uM9CyQ0+QH4Ovk1hKJpXP+ATTDhDv+ND0iL17st+n1reTSKB
-      8WQl5ZpaF5FVs/uxLTp/g/+7d9eyiA+3C0co8jGqWAUo2pBja0qFkIHW5+vApiwcDo00pf39QVBM2fQvAWcI/56osWVlkrkmTOv6
-      6/2rnEV1802KiNvYVSGJWDXpSHskiAyxre5TWuomou81zFxVhi5kQJ2ek33mhu5pDm4SEt+U3VvHIdqkjZxgAzA1S1kV46ZDxw8m
-      zCm3bi+Q3yZd9mn2MpBheBB1DDVMp3nxqpiUbXVNPXiZ+piMjUBKnAUzf7ZdYaeoMk8M0wSHriSXGmT40kGyzCR30il1pofioE8v
-      Dq4LaYn2FnleYdBAEYoGv5DQEgO17jlWH2RFbJVlQP9dff2by2mJM575SJUC0JxpJTsFt+xoqjXHPpeySnV4DgAAAHHns0bOfikF
-      AAHKBNQIAAC5MIMhscRn+wIAAAAABFla
-      __DH_PY_STK__
-      python3 /tmp/stacktrace_fix.py
-
-   - name: Skip adience SdkService.isServiceProcess, StatFs/getDataDirectory/getAllStackTraces stubs, File.getAbsoluteFile, show Application.onCreate error (Bouncy Bill)
-     run: |
-      set -e
-      base64 -d <<'__DH_PY_APPFIX__' | xz -d > /tmp/appfix.py
-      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
-      __DH_PY_APPFIX__
-      python3 /tmp/appfix.py
+      cat > /tmp/timezone_fix.py <<'__DH_PY_TZ__'
+      # Bouncy Bill World Cup: "framework method Ljava/util/TimeZone;->getDefault is not implemented ... in
+      # Lplatforms/Android/SolonGame;->extractFirstLaunchTimezoneOffsetFromUTC" (SolonGame.gameStartInit, called from onCreate).
+      # The game only records TimeZone.getDefault().getRawOffset() as the "first launch UTC offset", so a UTC zone is enough.
+      # NOTE: auto-stub cannot cover this: getDefault() returns an object, the stub would hand back null and the next
+      # getRawOffset() would die with a null object reference.
+      # Also adds a minimal java.util.Date (the dex uses new Date()/getTime()/before()/after()/compareTo()).
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_TIMEZONE" in s:
+          print("timezone already patched"); sys.exit(0)
+      anchor = '        if class_name == "Landroid/os/Vibrator;" {'
+      if s.count(anchor) != 1:
+          sys.exit("anchor missing or ambiguous (%d): Vibrator" % s.count(anchor))
+      stub = '''        // DH_TIMEZONE: java.util.TimeZone (always UTC) and java.util.Date (epoch millis in a "time" field)
+              if class_name == "Ljava/util/TimeZone;" {
+                  return match method_name {
+                      "getDefault" | "getTimeZone" => Ok(Value::Object(self.alloc_instance("Ljava/util/TimeZone;"))),
+                      "getRawOffset" | "getOffset" | "getDSTSavings" => Ok(Value::Int(0)),
+                      "useDaylightTime" | "inDaylightTime" | "observesDaylightTime" => Ok(Value::Int(0)),
+                      "getID" | "getDisplayName" => Ok(Value::Object(self.alloc_string("UTC"))),
+                      _ => Ok(Value::Void), // <init>, setDefault, setID, setRawOffset
+                  };
+              }
+              if class_name == "Ljava/util/Date;" {
+                  let read_time = |vm: &Self, id: ObjectId| -> i64 {
+                      match vm.heap_object(id) {
+                          Some(HeapObject::Instance { fields, .. }) => match fields.get("time") {
+                              Some(Value::Long(value)) => *value,
+                              _ => 0,
+                          },
+                          _ => 0,
+                      }
+                  };
+                  match method_name {
+                      "<init>" | "setTime" => {
+                          let receiver = object_arg(args, 0)?;
+                          let time = match args.get(1) {
+                              Some(Value::Long(value)) => *value,
+                              _ => self.virtual_now_ms(),
+                          };
+                          self.set_object_field(receiver, "time", Value::Long(time));
+                          return Ok(Value::Void);
+                      }
+                      "getTime" => {
+                          let receiver = object_arg(args, 0)?;
+                          return Ok(Value::Long(read_time(&*self, receiver)));
+                      }
+                      "before" | "after" | "compareTo" => {
+                          let receiver = object_arg(args, 0)?;
+                          let other = object_arg(args, 1)?;
+                          let order = read_time(&*self, receiver).cmp(&read_time(&*self, other));
+                          return Ok(Value::Int(match method_name {
+                              "before" => i32::from(order == std::cmp::Ordering::Less),
+                              "after" => i32::from(order == std::cmp::Ordering::Greater),
+                              _ => order as i32,
+                          }));
+                      }
+                      "toString" | "toLocaleString" => {
+                          let receiver = object_arg(args, 0)?;
+                          let text = read_time(&*self, receiver).to_string();
+                          return Ok(Value::Object(self.alloc_string(text)));
+                      }
+                      _ => {}
+                  }
+              }
+      '''
+      s = s.replace(anchor, stub + anchor, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("timezone patched")
+      __DH_PY_TZ__
+      python3 /tmp/timezone_fix.py
 
    - name: Retarget ios/ sources to iOS 6
      run: |
