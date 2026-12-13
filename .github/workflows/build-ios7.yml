@@ -4303,6 +4303,22 @@ jobs:
       __DH_PY_TIME__
       python3 /tmp/timeapi_fix.py
 
+   - name: Thread/Throwable.getStackTrace returns an empty array (Bouncy Bill mominis AndroidLog)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_STK__' | xz -d > /tmp/stacktrace_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ARTAi5dABGIBMjiCin28HgENP04f2kzI5zf8rcluXq15XWyAnVBwax3JrGG+tIqrc9B
+      FZ7PXxEu8FKEGjxRzpCIETmu/C1nhghqN8CGmMmIZfkKCypUYlrGKudjUdqtYVcKsjjTy93B8MWUd6mUKBwZ2V6y4zG5Bwcg2lhi
+      zUKhZ6Wr0hRRcJnOzn8RvGlrgbzaykQKlqSDArhIrnmwaiMkT/At8yb73HmLXPbi7fdLhgKwSanr8VGUnNQ/JTFvDDon2f3k4AKy
+      +OhoKKHAA3WXmMJEkfM4HoBDA41rkrZioLjmQxtZ82JFY5U4AfQ+uM9CyQ0+QH4Ovk1hKJpXP+ATTDhDv+ND0iL17st+n1reTSKB
+      8WQl5ZpaF5FVs/uxLTp/g/+7d9eyiA+3C0co8jGqWAUo2pBja0qFkIHW5+vApiwcDo00pf39QVBM2fQvAWcI/56osWVlkrkmTOv6
+      6/2rnEV1802KiNvYVSGJWDXpSHskiAyxre5TWuomou81zFxVhi5kQJ2ek33mhu5pDm4SEt+U3VvHIdqkjZxgAzA1S1kV46ZDxw8m
+      zCm3bi+Q3yZd9mn2MpBheBB1DDVMp3nxqpiUbXVNPXiZ+piMjUBKnAUzf7ZdYaeoMk8M0wSHriSXGmT40kGyzCR30il1pofioE8v
+      Dq4LaYn2FnleYdBAEYoGv5DQEgO17jlWH2RFbJVlQP9dff2by2mJM575SJUC0JxpJTsFt+xoqjXHPpeySnV4DgAAAHHns0bOfikF
+      AAHKBNQIAAC5MIMhscRn+wIAAAAABFla
+      __DH_PY_STK__
+      python3 /tmp/stacktrace_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
