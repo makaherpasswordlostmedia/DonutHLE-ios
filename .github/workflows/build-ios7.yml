@@ -4319,6 +4319,32 @@ jobs:
       __DH_PY_STK__
       python3 /tmp/stacktrace_fix.py
 
+   - name: Skip adience SdkService.isServiceProcess, StatFs/getDataDirectory/getAllStackTraces stubs, File.getAbsoluteFile, show Application.onCreate error (Bouncy Bill)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_APPFIX__' | xz -d > /tmp/appfix.py
+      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
+      __DH_PY_APPFIX__
+      python3 /tmp/appfix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
