@@ -4393,6 +4393,58 @@ jobs:
       __DH_PY_STACKTRACE_SHIM__
       python3 /tmp/stacktrace_fix.py
 
+   - name: Show the swallowed Application.onCreate failure in the Launch failed dialog
+     run: |
+      set -e
+      cat > /tmp/apperr_fix.py <<'__DH_PY_APPERR_SHIM__'
+      # Application.onCreate failures are logged and swallowed ("non-fatal"), so the only thing the person sees later is a
+      # secondary error in the launcher Activity (e.g. Bouncy Bill: ResourceManager.<clinit> null array because
+      # GameApplication.onCreate -> initGameData -> Variables.init() never ran). Keep the first failure and append it to the
+      # "Launch failed" message of the launcher onCreate, so the real root cause is on screen.
+      import sys
+      p = "src/runtime.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_APP_ERR" in s:
+          print("app error already patched"); sys.exit(0)
+
+      a1 = '''            // Application.onCreate before the launcher activity (non-fatal: statics it already set stay)
+                  let app_class = plan'''
+      b1 = '''            // Application.onCreate before the launcher activity (non-fatal: statics it already set stay)
+                  let mut dh_app_err: Option<String> = None; // DH_APP_ERR
+                  let app_class = plan'''
+      a2 = '''                        crate::dhlog::app_log("e", &format!("{app_class}.onCreate failed: {error}"));
+                          }
+                      }
+                  }
+                  crate::dhlog::phase(&format!("boot: running {}.onCreate", plan.class_name));'''
+      b2 = '''                        crate::dhlog::app_log("e", &format!("{app_class}.onCreate failed: {error}"));
+                              dh_app_err = Some(format!("{app_class}.onCreate: {error}")); // DH_APP_ERR
+                          }
+                      }
+                  }
+                  crate::dhlog::phase(&format!("boot: running {}.onCreate", plan.class_name));'''
+      a3 = '''                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+                  crate::dhlog::phase("boot: onCreate returned");'''
+      b3 = '''                .map_err(|error| {
+                          // DH_APP_ERR: show the swallowed Application.onCreate failure that most likely caused this one
+                          let earlier = dh_app_err
+                              .as_ref()
+                              .map(|first| {
+                                  format!(" || EARLIER (probable root cause) {}", crate::dhlog::one_line(first, 420))
+                              })
+                              .unwrap_or_default();
+                          anyhow::anyhow!("{}{}", error, earlier)
+                      })?;
+                  crate::dhlog::phase("boot: onCreate returned");'''
+      for a, b in ((a1, b1), (a2, b2), (a3, b3)):
+          if s.count(a) != 1:
+              sys.exit("anchor missing or ambiguous (%d): %r" % (s.count(a), a[:70]))
+          s = s.replace(a, b, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("app error patched")
+      __DH_PY_APPERR_SHIM__
+      python3 /tmp/apperr_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
