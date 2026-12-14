@@ -4393,6 +4393,406 @@ jobs:
       __DH_PY_STACKTRACE_SHIM__
       python3 /tmp/stacktrace_fix.py
 
+   - name: Real Java threads (emulator setting "Real threads" in the library toolbar - each Thread keeps its own stack and is resumed instead of restarted every frame)
+     run: |
+      set -e
+      cat > /tmp/rt_fix.py <<'__DH_PY_RT__'
+      # Real (resumable) Java threads, opt-in. Until now every started Thread got one "slice" per frame: a yield (sleep/wait/budget) made the
+      # interpreter return Void out of the whole call chain, so the thread's stack was thrown away and run() restarted from the top next frame.
+      # With the in-app setting "Real threads" ON (toolbar of the library screen), each Java thread instead runs on its own OS thread that keeps its stack. Only one thread
+      # ever runs at a time (the scheduler hands a baton over under a Mutex/Condvar), so the VM is never touched concurrently. A yield now
+      # parks the thread and the next frame resumes it exactly where it stopped. With the setting OFF (default) nothing changes.
+      import sys, re
+
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:80]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+
+      patch("src/dhlog.rs", [(
+          "static DH_SAVE_DIR: Mutex<String> = Mutex::new(String::new());\n",
+          '''static DH_SAVE_DIR: Mutex<String> = Mutex::new(String::new());
+      // DH_REALTHREADS: emulator setting "Real threads" (iOS library toolbar -> donuthle_set_real_threads before launch).
+      static DH_RT_ON: AtomicBool = AtomicBool::new(false);
+      pub fn set_real_threads(on: bool) {
+          DH_RT_ON.store(on, Ordering::Relaxed);
+      }
+      pub fn real_threads_enabled() -> bool {
+          DH_RT_ON.load(Ordering::Relaxed)
+      }
+      ''')], "DH_REALTHREADS")
+
+      patch("src/lib.rs", [(
+          '#[no_mangle]\npub extern "C" fn donuthle_set_auto_stub(enabled: i32) {\n    vm::set_auto_stub(enabled != 0);\n}\n',
+          '#[no_mangle]\npub extern "C" fn donuthle_set_auto_stub(enabled: i32) {\n    vm::set_auto_stub(enabled != 0);\n}\n\n'
+          '/// DH_REALTHREADS: run every Java Thread on its own resumable stack (emulator setting "Real threads"). Call before launch.\n'
+          '#[no_mangle]\npub extern "C" fn donuthle_set_real_threads(enabled: i32) {\n    dhlog::set_real_threads(enabled != 0);\n}\n',
+      )], "DH_REALTHREADS")
+
+      patch("ios/DHBridge.h", [(
+          "void donuthle_set_auto_stub(int32_t enabled);\n",
+          "void donuthle_set_auto_stub(int32_t enabled);\nvoid donuthle_set_real_threads(int32_t enabled); // DH_REALTHREADS\n",
+      )], "DH_REALTHREADS")
+
+      patch("ios/DHRunner.h", [(
+          "@property (nonatomic) BOOL autoStub; // must be set before -start\n",
+          "@property (nonatomic) BOOL autoStub; // must be set before -start\n@property (nonatomic) BOOL realThreads; // DH_REALTHREADS: must be set before -start\n",
+      )], "DH_REALTHREADS")
+
+      patch("ios/DHRunner.m", [
+       ("        donuthle_set_auto_stub(self.autoStub ? 1 : 0);\n",
+        "        donuthle_set_auto_stub(self.autoStub ? 1 : 0);\n        donuthle_set_real_threads(self.realThreads ? 1 : 0); // DH_REALTHREADS\n"),
+       ("gpu=%d autostub=%d\"", "gpu=%d autostub=%d realthreads=%d\""),
+       ("self.gpu, self.autoStub];", "self.gpu, self.autoStub, self.realThreads];"),
+      ], "DH_REALTHREADS")
+
+      patch("ios/DHGameViewController.m", [(
+          '    _runner.autoStub = [[NSUserDefaults standardUserDefaults] boolForKey:@"autostub"];\n',
+          '    _runner.autoStub = [[NSUserDefaults standardUserDefaults] boolForKey:@"autostub"];\n    _runner.realThreads = [[NSUserDefaults standardUserDefaults] boolForKey:@"realthreads"]; // DH_REALTHREADS\n',
+      )], "DH_REALTHREADS")
+
+      patch("ios/DHLibraryViewController.m", [
+       ("- (void)viewDidLoad {\n",
+        '''// DH_REALTHREADS: setting "Real threads" (toolbar at the bottom of the library). OFF = the old per-frame thread slices.
+      - (NSString *)realThreadsTitle {
+          return [[NSUserDefaults standardUserDefaults] boolForKey:@"realthreads"] ? @"Real threads: ON" : @"Real threads: OFF";
+      }
+
+      - (void)toggleRealThreads {
+          NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+          [defaults setBool:![defaults boolForKey:@"realthreads"] forKey:@"realthreads"];
+          [defaults synchronize];
+          UIBarButtonItem *item = self.toolbarItems.count > 1 ? self.toolbarItems[1] : nil;
+          item.title = [self realThreadsTitle];
+      }
+
+      - (void)viewDidLoad {
+      '''),
+       ("    self.navigationItem.rightBarButtonItem =\n",
+        '''    self.toolbarItems = @[
+              [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],
+              [[UIBarButtonItem alloc] initWithTitle:[self realThreadsTitle] style:UIBarButtonItemStylePlain target:self action:@selector(toggleRealThreads)],
+              [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil]];
+          self.navigationItem.rightBarButtonItem =
+      '''),
+       ("- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reload]; }\n",
+        '''- (void)viewWillAppear:(BOOL)animated {
+          [super viewWillAppear:animated];
+          [self.navigationController setToolbarHidden:NO animated:animated]; // DH_REALTHREADS
+          [self reload];
+      }
+
+      - (void)viewWillDisappear:(BOOL)animated {
+          [super viewWillDisappear:animated];
+          [self.navigationController setToolbarHidden:YES animated:animated];
+      }
+      '''),
+      ], "DH_REALTHREADS")
+
+      types = '''const THREAD_SLICE_LIMIT: usize = 6_000_000;
+      // DH_REALTHREADS: coroutine-style Java threads (see real_threads_enabled in dhlog.rs)
+      const RT_STACK_BYTES: usize = 16 * 1024 * 1024;
+      struct RtBox<T>(T);
+      // Safety: only one thread runs VM code at any time (baton passing under RtShared::phase), so the payload is never used concurrently.
+      unsafe impl<T> Send for RtBox<T> {}
+      enum RtPhase {
+          Idle,
+          Run,
+          Parked,
+          Done(Result<Value, VmError>),
+      }
+      struct RtShared {
+          phase: std::sync::Mutex<RtBox<RtPhase>>,
+          cv: std::sync::Condvar,
+      }
+      '''
+
+      methods = '''    // DH_REALTHREADS
+          fn rt_can_park(&self) -> bool {
+              self.in_thread_slice && self.rt_current.is_some()
+          }
+
+          /// Identity of the running Java thread for lock ownership (-1 = main/UI thread).
+          fn rt_cur(&self) -> i32 {
+              self.current_thread.map_or(-1, |thread| thread as i32)
+          }
+
+          /// Runs on the coroutine's own OS thread: give the baton back to the scheduler and sleep until the next slice resumes us.
+          fn rt_park(&mut self) {
+              let Some(shared) = self.rt_current.clone() else {
+                  return;
+              };
+              let depth = self.call_depth;
+              self.frame_steps = self.slice_limit + 1; // the scheduler reads this as "yielded"
+              {
+                  let mut phase = shared.phase.lock().unwrap_or_else(|e| e.into_inner());
+                  phase.0 = RtPhase::Parked;
+                  shared.cv.notify_all();
+                  while !matches!(phase.0, RtPhase::Run) {
+                      phase = shared.cv.wait(phase).unwrap_or_else(|e| e.into_inner());
+                  }
+              }
+              self.call_depth = depth;
+          }
+
+          /// One slice of a real thread: start it on first use, then hand it the baton until it parks or finishes.
+          fn rt_run_slice(&mut self, thread: ObjectId) -> Option<Result<Value, VmError>> {
+              let target = if self.has_instance_method(thread, "run") {
+                  thread
+              } else {
+                  self.object_field_object(thread, "target")?
+              };
+              let shared = match self.rt_threads.get(&thread) {
+                  Some(existing) => existing.clone(),
+                  None => {
+                      let shared = std::sync::Arc::new(RtShared {
+                          phase: std::sync::Mutex::new(RtBox(RtPhase::Idle)),
+                          cv: std::sync::Condvar::new(),
+                      });
+                      let worker = shared.clone();
+                      let vm_ptr = self as *mut Self as usize;
+                      let spawned = std::thread::Builder::new()
+                          .name("donuthle-java-thread".to_owned())
+                          .stack_size(RT_STACK_BYTES)
+                          .spawn(move || {
+                              {
+                                  let mut phase = worker.phase.lock().unwrap_or_else(|e| e.into_inner());
+                                  while !matches!(phase.0, RtPhase::Run) {
+                                      phase = worker.cv.wait(phase).unwrap_or_else(|e| e.into_inner());
+                                  }
+                              }
+                              // Safety: the scheduler is blocked in rt_run_slice while this thread runs.
+                              let vm = unsafe { &mut *(vm_ptr as *mut Vm<'static>) };
+                              let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                  vm.run_instance_method(target, "run", Vec::new())
+                              }))
+                              .unwrap_or_else(|_| Err(vm.error(0, 0, "Java thread panicked")));
+                              let mut phase = worker.phase.lock().unwrap_or_else(|e| e.into_inner());
+                              phase.0 = RtPhase::Done(result);
+                              worker.cv.notify_all();
+                          });
+                      if spawned.is_err() {
+                          crate::dhlog::log("real threads: could not start an OS thread, running this Java thread in slices instead");
+                          return Some(self.run_instance_method(target, "run", Vec::new()));
+                      }
+                      self.rt_threads.insert(thread, shared.clone());
+                      shared
+                  }
+              };
+              let scheduler_depth = self.call_depth;
+              self.rt_current = Some(shared.clone());
+              let finished = {
+                  let mut phase = shared.phase.lock().unwrap_or_else(|e| e.into_inner());
+                  phase.0 = RtPhase::Run;
+                  shared.cv.notify_all();
+                  while matches!(phase.0, RtPhase::Run) {
+                      phase = shared.cv.wait(phase).unwrap_or_else(|e| e.into_inner());
+                  }
+                  match std::mem::replace(&mut phase.0, RtPhase::Idle) {
+                      RtPhase::Done(result) => Some(result),
+                      other => {
+                          phase.0 = other;
+                          None
+                      }
+                  }
+              };
+              self.rt_current = None;
+              self.call_depth = scheduler_depth;
+              match finished {
+                  Some(result) => {
+                      self.rt_threads.remove(&thread);
+                      if self.frame_steps > self.slice_limit {
+                          self.frame_steps = 0; // finished, not yielded
+                      }
+                      Some(result)
+                  }
+                  None => Some(Ok(Value::Void)),
+              }
+          }
+
+          /// One cooperative slice for every started `Thread` (threads are not real here).'''
+
+      patch("src/vm.rs", [
+       ("const THREAD_SLICE_LIMIT: usize = 6_000_000;\n", types),
+       ("    frame_steps: usize,\n    canvas_stack: Vec<CanvasState>,\n",
+        "    frame_steps: usize,\n    rt_threads: HashMap<ObjectId, std::sync::Arc<RtShared>>, // DH_REALTHREADS\n    rt_current: Option<std::sync::Arc<RtShared>>, // DH_REALTHREADS: the coroutine that holds the baton\n    canvas_stack: Vec<CanvasState>,\n"),
+       ("            frame_steps: 0,\n            canvas_stack: Vec::new(),\n",
+        "            frame_steps: 0,\n            rt_threads: HashMap::new(),\n            rt_current: None,\n            canvas_stack: Vec::new(),\n"),
+       ("    /// One cooperative slice for every started `Thread` (threads are not real here).", methods),
+       ('            let outcome = if self.has_instance_method(thread, "run") {\n',
+        '            let outcome = if crate::dhlog::real_threads_enabled() {\n                self.rt_run_slice(thread)\n            } else if self.has_instance_method(thread, "run") {\n'),
+       ("                if self.frame_steps > step_limit {\n                    if !self.in_thread_slice {\n                        self.frame_truncated = true;\n                    }\n                    return Ok(Value::Void);\n                }\n",
+        "                if self.frame_steps > step_limit {\n                    if self.rt_can_park() {\n                        // DH_REALTHREADS: keep the stack, sleep until the next frame resumes this thread right here\n                        self.rt_park();\n                    } else {\n                        if !self.in_thread_slice {\n                            self.frame_truncated = true;\n                        }\n                        return Ok(Value::Void);\n                    }\n                }\n"),
+      ], "DH_REALTHREADS")
+      __DH_PY_RT__
+      python3 /tmp/rt_fix.py
+
+   - name: ReentrantLock/ReentrantReadWriteLock/Condition (Bouncy Bill - GoogleAnalytics.<clinit> killed Application.onCreate because ReentrantLock.<init> was not implemented)
+     run: |
+      set -e
+      cat > /tmp/locks_fix.py <<'__DH_PY_LOCKS__'
+      # Bouncy Bill World Cup: "framework method Ljava/util/concurrent/locks/ReentrantLock;-><init> is not implemented ...
+      # in Lmominis/common/analytics/GoogleAnalytics;-><clinit> in GameApplication.initAnalytics". onCreate then aborted and
+      # ResourceManager.<clinit> hit a null object reference. Locks keep real hold-count state (threads are cooperative).
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_LOCKS" in s:
+          print("locks already patched"); sys.exit(0)
+      anchor = '        if class_name == "Landroid/os/Vibrator;" {'
+      if s.count(anchor) != 1:
+          sys.exit("anchor missing or ambiguous (%d): Vibrator" % s.count(anchor))
+      stub = '''        // DH_LOCKS: java.util.concurrent.locks.* with real state: reentrant hold count, owner, fairness flag, and read/write lock objects.
+              // With the "Real threads" setting ON (real Java threads) a lock held by another thread really blocks lock(), tryLock() fails, and
+              // Condition.await() releases the lock, sleeps until signal()/signalAll() and takes the lock back - no spurious wakeups.
+              // With the setting OFF threads are re-entered slices that cannot be suspended mid-call, so a free lock is always acquirable and
+              // await() ends the slice until a signal arrives. The main/UI thread never blocks (nothing could wake it).
+              if class_name.starts_with("Ljava/util/concurrent/locks/") {
+                  let receiver = match args.first() {
+                      Some(Value::Object(id)) => *id,
+                      _ => return Ok(Value::Void),
+                  };
+                  let real = crate::dhlog::real_threads_enabled();
+                  let me = self.rt_cur();
+                  let holds = self.object_field_int(receiver, "holds").unwrap_or(0);
+                  let owner = self.object_field_int(receiver, "owner").unwrap_or(-2);
+                  return match method_name {
+                      "<init>" => {
+                          self.set_object_field(receiver, "holds", Value::Int(0));
+                          self.set_object_field(receiver, "owner", Value::Int(-2));
+                          let fair = matches!(args.get(1), Some(Value::Int(v)) if *v != 0);
+                          self.set_object_field(receiver, "fair", Value::Int(fair as i32));
+                          Ok(Value::Void)
+                      }
+                      "lock" | "lockInterruptibly" => {
+                          while real
+                              && self.rt_can_park()
+                              && self.object_field_int(receiver, "holds").unwrap_or(0) > 0
+                              && self.object_field_int(receiver, "owner").unwrap_or(-2) != me
+                          {
+                              self.rt_park();
+                          }
+                          let held = self.object_field_int(receiver, "holds").unwrap_or(0);
+                          self.set_object_field(receiver, "holds", Value::Int(held + 1));
+                          self.set_object_field(receiver, "owner", Value::Int(me));
+                          Ok(Value::Void)
+                      }
+                      "tryLock" => {
+                          if real && holds > 0 && owner != me && self.rt_can_park() {
+                              Ok(Value::Int(0))
+                          } else {
+                              self.set_object_field(receiver, "holds", Value::Int(holds + 1));
+                              self.set_object_field(receiver, "owner", Value::Int(me));
+                              Ok(Value::Int(1))
+                          }
+                      }
+                      "unlock" => {
+                          let left = (holds - 1).max(0);
+                          self.set_object_field(receiver, "holds", Value::Int(left));
+                          if left == 0 {
+                              self.set_object_field(receiver, "owner", Value::Int(-2));
+                          }
+                          Ok(Value::Void)
+                      }
+                      "isLocked" | "isWriteLocked" => Ok(Value::Int((holds > 0) as i32)),
+                      "isHeldByCurrentThread" | "isWriteLockedByCurrentThread" => {
+                          Ok(Value::Int((holds > 0 && (!real || owner == me)) as i32))
+                      }
+                      "getHoldCount" | "getWriteHoldCount" => Ok(Value::Int(if !real || owner == me { holds } else { 0 })),
+                      "getReadHoldCount" | "getReadLockCount" => Ok(Value::Int(holds)),
+                      "isFair" => Ok(Value::Int(self.object_field_int(receiver, "fair").unwrap_or(0))),
+                      "hasQueuedThreads" | "getQueueLength" => Ok(Value::Int(0)),
+                      "hasWaiters" | "getWaitQueueLength" => {
+                          Ok(Value::Int(self.object_field_int(receiver, "waiters").unwrap_or(0)))
+                      }
+                      "readLock" | "writeLock" => {
+                          let key = if method_name == "readLock" { "read" } else { "write" };
+                          let lock = match self.object_field_object(receiver, key) {
+                              Some(existing) => existing,
+                              None => {
+                                  let created = self.alloc_instance("Ljava/util/concurrent/locks/ReentrantLock;");
+                                  self.set_object_field(created, "holds", Value::Int(0));
+                                  self.set_object_field(created, "owner", Value::Int(-2));
+                                  self.set_object_field(receiver, key, Value::Object(created));
+                                  created
+                              }
+                          };
+                          Ok(Value::Object(lock))
+                      }
+                      "newCondition" => {
+                          let condition = self.alloc_instance("Ljava/util/concurrent/locks/Condition;");
+                          self.set_object_field(condition, "lock", Value::Object(receiver));
+                          Ok(Value::Object(condition))
+                      }
+                      "signal" | "signalAll" => {
+                          if real {
+                              let waiters = self.object_field_int(receiver, "waiters").unwrap_or(0);
+                              let tickets = self.object_field_int(receiver, "tickets").unwrap_or(0);
+                              let granted = if method_name == "signal" { (tickets + 1).min(waiters) } else { waiters };
+                              self.set_object_field(receiver, "tickets", Value::Int(granted));
+                          } else if self.object_field_int(receiver, "waiting").unwrap_or(0) != 0 {
+                              self.set_object_field(receiver, "signaled", Value::Int(1));
+                          }
+                          Ok(Value::Void)
+                      }
+                      "await" | "awaitUninterruptibly" | "awaitNanos" | "awaitUntil" => {
+                          let mut woken = false;
+                          if real && self.rt_can_park() {
+                              let lock = self.object_field_object(receiver, "lock");
+                              let saved = lock.and_then(|l| self.object_field_int(l, "holds")).unwrap_or(0);
+                              if let Some(l) = lock {
+                                  self.set_object_field(l, "holds", Value::Int(0));
+                                  self.set_object_field(l, "owner", Value::Int(-2));
+                              }
+                              let waiters = self.object_field_int(receiver, "waiters").unwrap_or(0);
+                              self.set_object_field(receiver, "waiters", Value::Int(waiters + 1));
+                              while self.object_field_int(receiver, "tickets").unwrap_or(0) <= 0 {
+                                  self.rt_park();
+                              }
+                              let tickets = self.object_field_int(receiver, "tickets").unwrap_or(1);
+                              let waiters = self.object_field_int(receiver, "waiters").unwrap_or(1);
+                              self.set_object_field(receiver, "tickets", Value::Int((tickets - 1).max(0)));
+                              self.set_object_field(receiver, "waiters", Value::Int((waiters - 1).max(0)));
+                              if let Some(l) = lock {
+                                  while self.object_field_int(l, "holds").unwrap_or(0) > 0
+                                      && self.object_field_int(l, "owner").unwrap_or(-2) != me
+                                  {
+                                      self.rt_park();
+                                  }
+                                  self.set_object_field(l, "holds", Value::Int(saved));
+                                  self.set_object_field(l, "owner", Value::Int(me));
+                              }
+                              woken = true;
+                          } else if self.object_field_int(receiver, "signaled").unwrap_or(0) != 0 {
+                              self.set_object_field(receiver, "signaled", Value::Int(0));
+                              self.set_object_field(receiver, "waiting", Value::Int(0));
+                              woken = true;
+                          } else if self.in_thread_slice {
+                              self.set_object_field(receiver, "waiting", Value::Int(1));
+                              self.frame_steps = self.slice_limit + 1;
+                          }
+                          Ok(match method_name {
+                              "awaitNanos" => Value::Long(1),
+                              "awaitUntil" => Value::Int(woken as i32),
+                              _ => Value::Void,
+                          })
+                      }
+                      _ => Ok(Value::Void),
+                  };
+              }
+      '''
+      s = s.replace(anchor, stub + anchor, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("locks patched")
+      __DH_PY_LOCKS__
+      python3 /tmp/locks_fix.py
+
    - name: Show the swallowed Application.onCreate failure in the Launch failed dialog
      run: |
       set -e
