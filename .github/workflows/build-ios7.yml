@@ -1467,6 +1467,25 @@ jobs:
       QzhsC5fnatCAZ4VxR8hrgNXl/xHVed/3pbpi8AzTmDtLALrealDLHhwbAAHgA80GAADm/xsSscRn+wIAAAAABFla
       __DH_PYJJ__
       python3 /tmp/jjson_fix.py
+      base64 -d <<'__DH_RSJT__' | xz -d > /tmp/jtime_methods.rs
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AW1AgpdABBolY3CApstY4ojsSiSI1LiIS2/vn2rv9IkMJc7k9pZr2QyvFs7SUnEHaOC
+      VGASsKfl2Lf3lk7JOFc893aeeD6wtMJxKO+W3e3Y9jzLD6KgIY/IhqtTr00avnxz18C26Bu83YSdpuAKOSRhLIq5L9d3eMwKhr5X
+      uc451oRc+AgbCkYrs53Oc4nrHOEFulUK+qx3lT9fjb3A4kU66FJ86+ei8k1VmyQN682V6IQVrW38NgUI4FGKRKZyuvvQRmYi6AsR
+      8KKWCj0YwNLWiRfch4D85paGF6uu0WmqSnALLJ5bg+AR6pT8YHwh5WtIrWC8k5FT9wnhfe1GvVxXCPyIr2pTH1ZB6KwCaPnL5JN7
+      oK5H6pdYP49fky4AWRuXUFVfbmdq6qnyjSsx32fdqkJOnlSd/aYjqkiHueMkJF2Ayv4r4T0a/oCTtVCC7kiZL+pux2nFNHIJo9N6
+      5GiBWc2QNsH554ZD7KoiFEEhRZ0693zplTmhWdO9GLuL/EIsoFrTCRFasoTbmCTfyu8jOINa4GRpGcL/AkUvApge7LMmw5C/qgrr
+      rENJNUwLnTOige72lhwj+4eRscpK+TWf1RY8FAgfnY7UYHZbZJOBf2rNzx3cJ+myrq5zxcVzI2nr3+c31gUu3/xZ+MIEKRJStJxQ
+      FylNzTU8XGqfWDGfdv9SwhmMPLU94hnwDkW4AAAAAHz6iLwC2vNmAAGmBLYLAABJftzNscRn+wIAAAAABFla
+      __DH_RSJT__
+      base64 -d <<'__DH_PYJT__' | xz -d > /tmp/jtime_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ALsAX5dADSbSme4Ujxz98E0CgCeUVRsz3l+Ta6rHs/paPq3QB/qgK8vAiPg38XMiR9a
+      DE8lQUMZhsJaYFvep1uLyDT3qG2Lvxupu93ItHK1aFX2YEYt2F6e9wfc25m8BxFfbB4H9Ua0OOOJW5Oe9t8WGfDS8EdxQZ8bnKEv
+      o5nOCA8gRLxD4HKdBTle8hCtzlD6GF+I6oL85qQKEb9OUpLpdu4rC5VGWiD2EbcmzFsU1TuijqLMksaqWPWvjIsnbXPXY3HQdu2E
+      EwHDHKoyWtjd8sF7k5J6dxrOZ2adBqmPYn8em0VbbEvw6UhqXbEBurXldfALpL2KsxWJQP3QQvt9faDF2ixLP+6BoJDJkOOFBcv/
+      /pBSuGdUmQ8HVOsJpAeRnaV1e+VryHgjfxzHBWQfEbPITnru4XuGVcZh6s4jNRVSgat4+YKSuSLvrrY7ld/wh8hObtqk6AD7XYXB
+      2r+mrxO9Bcu228Mp3NYHg7wLDBfk2v3uVmyBL0lSAgkmzdg7B4oAAACIelPkdjWjWgABmgPtBQAAJsDWGrHEZ/sCAAAAAARZWg==
+      __DH_PYJT__
+      python3 /tmp/jtime_fix.py
       base64 -d <<'__DH_PY16__' | xz -d > /tmp/services_fix.py
       /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Ak2AuldABGIBuj50cuFvuSK7cM/hHOILUpZ0xX/qSziPUI3S5b/urgy21/RXoYlTlM/
       KyMix1rha8Yji7xHAvyJXavyYG20Usdaz8eLs6UNvq2U5NWRL13hrY9EiCrrdJwcVIPaxXQdFpyDZdb/QypkMdVy4ryUAVeocO8o
