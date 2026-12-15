@@ -699,35 +699,16 @@ jobs:
       PYRUW20xy6JU3apk+d9oo8VtjnEcS0TPbGtx2PEZCFLdkNaICAAAAAB+8KuhVWaR1wAB9g7iOQAAFMdi6LHEZ/sCAAAAAARZWg==
       __DH_PY3__
       python3 /tmp/set_fix.py
-      cat > /tmp/io_fix.py <<'__DH_PY4__'
-      # java.io stream classes (ObjectInputStream, FileInputStream, ...): no real IO yet, behave like empty/closed streams.
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'java.io stream stub' in s:
-          print('java.io stubs already patched'); sys.exit(0)
-      a = '''        if class_name == "Landroid/graphics/Typeface;" && method_name == "createFromAsset" {'''
-      b = '''        if class_name.starts_with("Ljava/io/") && class_name != "Ljava/io/File;" {
-                  // java.io stream stub: empty input (EOF / zero values), writes are swallowed.
-                  return Ok(match method_name {
-                      "read" | "skip" => Value::Int(-1),
-                      "available" => Value::Int(0),
-                      "readInt" | "readByte" | "readShort" | "readChar" | "readBoolean"
-                      | "readUnsignedByte" | "readUnsignedShort" => Value::Int(0),
-                      "readLong" => Value::Long(0),
-                      "readFloat" => Value::Float(0.0),
-                      "readDouble" => Value::Double(0.0),
-                      "readUTF" | "readLine" => Value::String(String::new()),
-                      "readObject" => Value::Null,
-                      _ => Value::Void,
-                  });
-              }
-      '''
-      if a not in s:
-          sys.exit('anchor missing: typeface')
-      s = s.replace(a, b + a, 1)
-      open(p, 'w').write(s)
-      print('patched java.io stubs')
+      base64 -d <<'__DH_PY4__' | xz -d > /tmp/io_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AURAl9dABGICcbCZhvQXXQZfQzZ2f8Qq/NIU0H8vqxRfWOuFD1GMdcHBuzPetobCA7B
+      PgfgYvCcDoG7GGeEmV692xhn3KsOfgotU3/CnnxbB3bQr1Yxa6hqgkidqS0D6yU0+QfN+9q0aGIr6zor2ey/A1BALd2zOivyh0kT
+      Ix/vlR5hg0jSd0Z6eJlcsTVG9skApcKaokO3s8Xf45LOt+bgSzAOLoe7PigWbhilewNgjf7uFQyrtx7YNbXq9bLMAL2MSR7Fl+jA
+      3vg8hkUc741tQw5gyhCv6MauPE/oDFDjfUPWsh4twcweTrCO1pJUhaC2kyrfD63VAiVcJXHXcAuHPQ5Yxul+4YW2oOB4qU9/f5Ga
+      QGySpvUoPHFTpA/31uSimEVUYnff8lCmGgD+Zt+HaP7jTSrqDH8l9PU4MBEc/a06oycypT5YRFbEcfjF1+GMB5qTBFHKu3Fzeyuz
+      afaFz5Ci6HIarCxQO+DgytDTjJ16IMWa5W4d2Xl2b9kVzDNbPIYgKA/p7Jf77p/93IGUjx+YkS7Q+kpM+nlza8sz4rH77Ft1zryw
+      iq9CblwMGPeLahF/sbR9c07xqcySsS74dIjUvteDkqTQ1YbISjj1LXRwgNMI5PO8EHk3nLWsJJD9yrivoCFwe2B0+jcyzBVRy2Vk
+      lm1WaenIkq0QVHngzoNoZLdOe/2YvVei4ziBqOi3yWlYDZ0lBrfe/4nBLRSsAM67PLH6PeGCy5+qbuNJLHZN7TMmtM7PD6x37qrm
+      /NPvhE+LF/DDi31olpog8s7j6rCovXIYv8sJ1s5gxf6youeHnqwAADT9a8e7z2NQAAH7BJIKAAA+N15TscRn+wIAAAAABFla
       __DH_PY4__
       python3 /tmp/io_fix.py
       base64 -d <<'__DH_PY5__' | xz -d > /tmp/class_fix.py
@@ -744,41 +725,17 @@ jobs:
       GfPJsaAyggAAAELd9HC9aQqWAAHzBZ4OAACHi7LPscRn+wIAAAAABFla
       __DH_PY5__
       python3 /tmp/class_fix.py
-      cat > /tmp/clone_fix.py <<'__DH_PY6__'
-      # Object.clone() / array clone (enum values() does $VALUES.clone()).
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'shallow clone for Object.clone' in s:
-          print('clone already patched'); sys.exit(0)
-      a = '''        let framework_class = method.class_name.starts_with("Landroid/")'''
-      b = '''        // shallow clone for Object.clone / array.clone when the app defines no clone() body
-              if method.name == "clone"
-                  && args.len() == 1
-                  && self.dex.method_code_by_index(method_index).is_none()
-              {
-                  if let Some(Value::Object(receiver)) = args.first() {
-                      let copy = match self.heap_object(*receiver) {
-                          Some(
-                              object @ (HeapObject::Array { .. }
-                              | HeapObject::Instance { .. }
-                              | HeapObject::Collection(_)
-                              | HeapObject::Map(_)),
-                          ) => Some(object.clone()),
-                          _ => None,
-                      };
-                      if let Some(copy) = copy {
-                          let id = self.alloc(copy);
-                          return Ok(Value::Object(id));
-                      }
-                  }
-              }
-      '''
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous: framework_class (%d)' % s.count(a))
-      s = s.replace(a, b + a, 1)
-      open(p, 'w').write(s)
-      print('patched clone')
+      base64 -d <<'__DH_PY6__' | xz -d > /tmp/clone_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AVIAnBdABGIBmep41gPmf8ZOlxd55hSUITo7Jc0fXqIcfVEpV5bRe1GgcaG2D+qCpEt
+      uhc3yFGyPjv1cR4aDfeVE35hqo0dnCQVTUemnuBHij0GWhVf7nHbr+O5/CIFl/ksxM8IZzWW6eu8kNmG/2aUAW5rAqrDB4HxXVQa
+      kgsjER2hXOyjyUnogPhcsAxrOaxwrKsElgOUeUHch5Oi7VFNjd99FJ0cZY0rcPoXdidM+QHD8Sy0yPg46gcJ4vy1UgpBwuSn9VGA
+      P5XYlUVkA0ntz/67gZ3Fonh2L+Q5liqf7UEfNNA34y0ibouBgTfS07nsV732EbiCy3eCqhPoXpIODbWHR2JgaIE09HRh96M1sqJy
+      skPqZcopk5Dotlj388hE2mMXuCXseDmh7UDQ3iDODv21SgWAlLUaDd1iheaKFV0obZpU1pwHYJMZn+jpM1V6S+ZaMcWNJWsbu3y6
+      7VkmhXbFrjC3/BYSL0ZDpBCl0n33x1Jz3d9Z7o6//uhtnk+PoL0dC2DvQXizgh807vQaf4LwHMoegYeiwI8Hsvaj+f3FC1GRuGiv
+      RiabEpTRZ/+ytSlyA1xMyWmdQGsrdcU5U50SHLDVEo/DjM/itIA0C92SIm9nWwUqvElJGJ8YaJ8qrS70FKSkTUL+4fovdBP7rOeP
+      567qq9HINGO9zXYmtPxwvcOVXmZK2XZtkAmQTFgkt4rPtnV2EhOERAoAiyoo0JhfmxL0OSQWKKmsHboXDph0AGPmmrKSSRQ+F+N4
+      7s/hzs5iolqDVIAndDgHGOmr9fF5gSp6+FhoB7m9ZwtVh4KmFVLF79G2rV3cz0s1+qwPypaVzAC8yVxC07FHjQABjAXJCgAAVKsV
+      ZLHEZ/sCAAAAAARZWg==
       __DH_PY6__
       python3 /tmp/clone_fix.py
       base64 -d <<'__DH_PY7__' | xz -d > /tmp/rect_fix.py
@@ -812,75 +769,28 @@ jobs:
       UAD+scRn+wIAAAAABFla
       __DH_PY7__
       python3 /tmp/rect_fix.py
-      cat > /tmp/typeface_fix.py <<'__DH_PY8__'
-      # android.graphics.Typeface factories: create / createFromFile / defaultFromStyle (+ trivial instance getters).
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'Typeface factory methods' in s:
-          print('Typeface already patched'); sys.exit(0)
-      a = '''        if class_name == "Landroid/graphics/Typeface;" && method_name == "createFromAsset" {'''
-      b = '''        // Typeface factory methods
-              if class_name == "Landroid/graphics/Typeface;"
-                  && matches!(
-                      method_name,
-                      "createFromAsset" | "create" | "createFromFile" | "defaultFromStyle"
-                  )
-              {'''
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous: typeface (%d)' % s.count(a))
-      s = s.replace(a, b, 1)
-      a2 = '''        Err(self.error(
-                  0,
-                  0,
-                  format!("framework method {class_name}->{method_name} is not implemented"),
-              ))
-          }
-
-          fn resolved_scalar'''
-      if s.count(a2) == 1:
-          s = s.replace(a2, '''        if class_name == "Landroid/graphics/Typeface;" {
-                  return Ok(match method_name {
-                      "getStyle" => Value::Int(0),
-                      "isBold" | "isItalic" => Value::Int(0),
-                      _ => Value::Void,
-                  });
-              }
-      ''' + a2, 1)
-      open(p, 'w').write(s)
-      print('patched Typeface')
+      base64 -d <<'__DH_PY8__' | xz -d > /tmp/typeface_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AUHAj5dABGICKfZjPwrWUV+LafY+HuVqBPBgaK/ElMny6e8LdH21KXAAXQuKVq4yZHl
+      oAmLg5GbVNMoqOqPcCI+VvCq7EdadBIs7q/GhLR2UVWPrPIZ4uzbh63DxJ1tbDlCF8MmLiAiiqAid6MRgrubfOSAev/ICvsX3gr4
+      kBb25T04krFldwVPY9pVIvQUkpCq3E7drZg3Ag4JomorGmF/UMGLIdn+s8pzXN/+U11+/090PdwtnKegzpgbsyvKx9UkEAEfmJh5
+      3JiCrBCKiLOK8MtPqCdr9HzewUrZeCVfkDxY6o1Gbxf+ET/vNet7dutO71xZOknznKluVGvhc7HDKmnMbQEmYInk6lJr7F49cIQJ
+      WOldUosdK3IEBHZFvoCfmaCAf8lZSVWEtZDmp64JMEcun3ciN4lXZ3Dhv0wuYA4onKSgRFl24Xz/bymlI8mEz9OyuOhB/4FcnFKm
+      eUi5+cMDY8f4pzkaJk4HBXNRjFT2VRDKAtzw/5/JX1wmEL1AM+vvZFmbt5fjzOn2FpUOTXauc3ONeHKmDw7VHj58Ge6DmvDcyIiL
+      u1zM+KyV4ZGAtEeczLpVzz2Z7nvYWWp9dnBN2SmBli49u/Mp/1qv04l1Xa+oYve5PaL6RJRJx9bJitQPDW6fi5xrEkYAE5Z2QbRg
+      JcvramsPxV39esXOGVIB+2bKOnfGnXswuQ7xmu6SsqTnkGNWndxtWnuNfXJUppTFml80W5siDrXJtz1aBUOAN+ZkgXwXWJrysOpm
+      dJsaeHQAAABo/YN28moqhgAB2gSICgAAVlYKoLHEZ/sCAAAAAARZWg==
       __DH_PY8__
       python3 /tmp/typeface_fix.py
-      cat > /tmp/paint_fix.py <<'__DH_PY9__'
-      # android.text.TextPaint is a Paint subclass: route it through the Paint handler, add basic metrics getters.
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'Landroid/text/TextPaint;' in s:
-          print('TextPaint already patched'); sys.exit(0)
-      a = '''        if class_name == "Landroid/graphics/Paint;" {
-                  let receiver = object_arg(args, 0)?;
-                  match method_name {'''
-      b = '''        if class_name == "Landroid/graphics/Paint;" || class_name == "Landroid/text/TextPaint;" {
-                  let receiver = object_arg(args, 0)?;
-                  let text_size = self
-                      .object_field_float(receiver, "text_size")
-                      .unwrap_or(12.0);
-                  match method_name {
-                      "getTextSize" => return Ok(Value::Float(text_size)),
-                      "ascent" => return Ok(Value::Float(-text_size * 0.8)),
-                      "descent" => return Ok(Value::Float(text_size * 0.2)),
-                      "getFontSpacing" => return Ok(Value::Float(text_size * 1.2)),
-                      "getColor" => {
-                          return Ok(Value::Int(
-                              self.object_field_int(receiver, "color").unwrap_or(-1),
-                          ))
-                      }'''
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous: Paint (%d)' % s.count(a))
-      s = s.replace(a, b, 1)
-      open(p, 'w').write(s)
-      print('patched TextPaint')
+      base64 -d <<'__DH_PY9__' | xz -d > /tmp/paint_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AVDAi1dABGICKfZjPwrWUV+Nx5bLqo1Pthbs1kpgAgPg50ncTY5b/he4kTveIeh519w
+      m89VZ9E8Zbr7CHEYC8h2jjDwyWzirjnWbAmz1vs5/pywq+34UQcYdvLHNVrBnGgbQfLeSpul4rBZUNALVgMxksZmn9Aeu5hg9xm+
+      zT9WRmkEWGiXGaF94eUsXk7XmC8T4D6sieu8FvWHs2YgD854k1k0oikZvSo5oj/zwYkzJTZYHHypfomvZhpjPNsErQl2Qrx9wat5
+      L7UHpbRvOr3RiAelWzqV7VdjfOAhrMhekCcUSeTO/HdbHE1NprTWXR67Fp4hJRvmHhbNdxnP4dIEneb3o1QMSmpvB+XBMkJqP8sY
+      ntf6cUw2QKjh81+5I0t7SQxYoeCaVWG17OMVSKScryDvNOvpIKgyWJ+bwQ5jbSD1nEzjcGEu7E07Thf55379HkPRWuYS7UnctmV6
+      wei0IZ2F54+kR+Q+wgxjL2yVWBE5euCt5ff7Oe3fLOxUq4vZ9mzvhXQBvu5slSl1AxObZj+wtRNz1/nDA/E/BbZvrAzcad17jbld
+      oq7n3OYMGKtV1bc0Cf8XGHiR72TdwkirUx+EiG2Jwtk4EvSjpsPTwZ7DhQSrME4SBjcYmFjM58veIjpiGTmhoXbahW0VYdkdxWwj
+      AHtJ9m1Vl0HAMehURKon30kRqXgrqnSZyQqp3SlBo0VNAvwORkQTA4GtRSGobuuGQ5uENVVRue3TMW4jwkOcAAAAAJnyBmUCgE57
+      AAHJBMQKAADmwYr0scRn+wIAAAAABFla
       __DH_PY9__
       python3 /tmp/paint_fix.py
       base64 -d <<'__DH_PY10__' | xz -d > /tmp/math_fix.py
@@ -973,56 +883,24 @@ jobs:
       7zfWiuYCszCgHx2bAFCiH4F/HFCEAAGECoQsAABaBKhfscRn+wIAAAAABFla
       __DH_PY13__
       python3 /tmp/string_fix.py
-      cat > /tmp/runtime_fix.py <<'__DH_PY14__'
-      # java.lang.Runtime: getRuntime, memory queries, gc, availableProcessors.
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'Ljava/lang/Runtime;' in s:
-          print('Runtime already patched'); sys.exit(0)
-      a = '''        if class_name == "Ljava/util/Locale;" {'''
-      b = '''        if class_name == "Ljava/lang/Runtime;" {
-                  return Ok(match method_name {
-                      "getRuntime" => Value::Object(self.alloc_instance("Ljava/lang/Runtime;")),
-                      "freeMemory" => Value::Long(48 * 1024 * 1024),
-                      "totalMemory" => Value::Long(64 * 1024 * 1024),
-                      "maxMemory" => Value::Long(128 * 1024 * 1024),
-                      "availableProcessors" => Value::Int(1),
-                      _ => Value::Void,
-                  });
-              }
-      '''
-      if a not in s:
-          sys.exit('anchor missing: locale')
-      s = s.replace(a, b + a, 1)
-      open(p, 'w').write(s)
-      print('patched Runtime')
+      base64 -d <<'__DH_PY14__' | xz -d > /tmp/runtime_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AN1Aa5dABGICcbCZhvQYzt6rfigqVO8rUhtLZGfpWvGgfuM2OdBZTITOlGBVz0AN2e5
+      uM9LaUjCltODlR4s9beHyXfaO+CvYT2IZS2NvA50ah2b4xlybece/QBAS64ayAIQ4hVB25RPM/Ai+j7AVzMxZdUQfHZUFxqy7B4w
+      zo4cM7/VJzOzZVMsM5nkrde0OMdOsbZgG7Tes94Ie8P7xSZsRTmH7UFnSPm4GHzs6Ac2g5SR/7z2lxD8XjxsUXQIwix0KlkH+Jl6
+      gR0G9U4IobQ6SWm7zKOivrtrS5neHj9Sl2ikm5892mQuwotweyBtSFpJzdXkH1nnEMeD8fA3tL+wyoS3ovU6TZyhO+XixbArLWB4
+      gU6n+CiI5HjsWTdxN7Ll3JX11hpFY/e8d5V5dfV2FsVeGo0h2qBh+mhDw6V0MQu8Q8pVi4/1ePO7fGsGMUjJvE9UlIBvSDLrCAJ3
+      8fWmHGxCZY9j2uQNu4FRE8akoWGCpZK4y/PFFHnThl7izm9ODWDEidSbgz0c4O29b43ned9QXAtZTd8gshfOWP9BZ3pQ7QQRSMTs
+      9exkDT6AqDEBJ8YAAAA3IBN6jBPQxgABygP2BgAAFqYGk7HEZ/sCAAAAAARZWg==
       __DH_PY14__
       python3 /tmp/runtime_fix.py
-      cat > /tmp/account_fix.py <<'__DH_PY15__'
-      # android.accounts.AccountManager: no accounts on this device.
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'Landroid/accounts/AccountManager;' in s:
-          print('AccountManager already patched'); sys.exit(0)
-      a = '''        if class_name == "Ljava/util/Locale;" {'''
-      b = '''        if class_name == "Landroid/accounts/AccountManager;" {
-                  return Ok(match method_name {
-                      "get" => Value::Object(self.alloc_instance("Landroid/accounts/AccountManager;")),
-                      "getAccounts" | "getAccountsByType" => Value::Object(self.alloc(HeapObject::Array {
-                          component: "Landroid/accounts/Account;".to_owned(),
-                          values: Vec::new(),
-                      })),
-                      _ => Value::Void,
-                  });
-              }
-      '''
-      if a not in s:
-          sys.exit('anchor missing: locale')
-      s = s.replace(a, b + a, 1)
-      open(p, 'w').write(s)
-      print('patched AccountManager')
+      base64 -d <<'__DH_PY15__' | xz -d > /tmp/account_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AOOAbpdABGICKfZjPwrWUV+KO674/hRUjhn0jTxRtuEvYL9Jqsxn9Hoow4Y+e/LIIiu
+      tdx7KY79ASqGXrrKZyC694i8rVXf3u3Hx/+xNQmFFoZ0Ll18YZyVnYzljkAyRyWdzRKZOY1gVRlyeuKEWg1XM2em3CuQuSdMsmH2
+      WuGFt85NAwFe39rdTYc9TOvRdo+ZNTh5yc2ABf2/6VrmXPmaGVB4EoxbP3zNxV/uLyng+bECziCFl/V3dEYDlmOL2lfMavk92Y0r
+      oWHl3OMDkEEOvKYojexGABUMlt3Rijf2QzpVji8gZVqLy3oWCixrde5FOpuPoCZAenQ0fCiAJLzKk7KJBFZIWTrdv8rp/zUqs0WK
+      amdLnVZQy09MAOJaKqbigxaiUWagwRfNvVpRVtXrIHlX0k74oMzS0qevvs2rKLGh4BiFcS6DYHzt6YR4lWvkusEMp+guizv4bzdO
+      YptpmMw9aO9iX31bvi8hcuVR8tKkgCr4mvMaifj441fQGNq8y0/5mVxAxc/vJXtVziijtSQUg0tO1F7h5lUEyhddeA7bfw+Ay19C
+      jQu3vKHDHr1t6/U+4bumVt2vKe+Th/gAAABN9bHzK4+2ygAB1gOPBwAA1+Hn8LHEZ/sCAAAAAARZWg==
       __DH_PY15__
       python3 /tmp/account_fix.py
       base64 -d <<'__DH_PYEXEC__' | xz -d > /tmp/executors_fix.py
@@ -1044,119 +922,48 @@ jobs:
       NmISscRn+wIAAAAABFla
       __DH_PYEXEC__
       python3 /tmp/executors_fix.py
-      cat > /tmp/filepref_fix.py <<'__DH_PYFP__'
-      # mominis FilePref.save() ran with a null `this` (iget-boolean mCompatibility on Int(0)) from SolonGame.gameStartInit -> EditorImpl.commit.
-      # Persistence is handled by the HLE preferences layer, so a save() without a valid receiver is a successful no-op.
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'FilePref.save without receiver' in s:
-          print('FilePref already patched'); sys.exit(0)
-      a = '''        let framework_class = method.class_name.starts_with("Landroid/")'''
-      b = '''        // FilePref.save without receiver: treat as a successful no-op
-              if method.class_name == "Lmominis/common/utils/FilePref;"
-                  && method.name == "save"
-                  && !matches!(args.first(), Some(Value::Object(_)))
-              {
-                  return Ok(Value::Int(1));
-              }
-      '''
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous: framework_class (%d)' % s.count(a))
-      s = s.replace(a, b + a, 1)
-      open(p, 'w').write(s)
-      print('patched FilePref.save')
+      base64 -d <<'__DH_PYFP__' | xz -d > /tmp/filepref_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4APBAjtdABGICieJ298HMnwLfDP2eJ9Qh2hx6+3Bfu1YCp2c4nEBEi1qDrIrUEHYQv+r
+      XfcPtvkUiEObUjNK/znHiVQcO06DwocrQpaYU4PEKw1wILyfC9kIqnDmUJIq6WUQyHQN9nZPsCsYNKKRp2V0hnJQaokXQFE944oa
+      4wSv5Fko1oUUJYEdYgE/os1twQSOuOgIQjoF+dVJYPDHvFMqmhp+yRXqMsZ4DcbwHjjcG65y+vW8lxMr6F0rN8Kwtb5qC+T9tn0h
+      6sP7UNw1ggRptvEkmHapZ+DFMbT7fUFZ15jtvlxobcXp8wANpCOrqHw88H+kPAjiNj6NeH6QIwHl4rLsrTBZwyhPRx5HAEUgSh1B
+      aOnpi8cGcfVPHdBGywi8rINq6OOTzKZf70nD9S4wEYi84uu8HFQefepYv6HJ98kZSuPLJgTAVbBLTb4ughNYnAQ8Z78AGOB1DxAP
+      BMUZAPztShvBcXXLVIdSa/RzvpMjh0A3x96Fvt+0JdmzIHiW33Csk/bi8GEh9zADqENGk5JyYoYB1iFqQKa8W64Bo+jBIR/Z420E
+      RZMJuJoUKj4JDG1ZjJzWRN8Oj4d9phfBcqro1gA9K2nXDsPc1Q5jc4tBGxG64Yellr+ECswvnEZShcPGiAXzGgsiDmo9psuFWNTK
+      mBWV2LBjhUggjaUqc/z6eHNLRUja/cnN9Q1qrA0VfvH+/3zVGmjHiEvH7wWnXrq1kJdQTK2Qa+dT9vB4bC8waEeo43hOe06RmWt0
+      l4QAAOHxG35kvpfHAAHXBMIHAACCbuXgscRn+wIAAAAABFla
       __DH_PYFP__
       python3 /tmp/filepref_fix.py
-      cat > /tmp/appcreate_fix.py <<'__DH_PYAPP__'
-      # android.app.Application subclass: real Android runs its onCreate() before any Activity. DonutHLE skipped it, so statics set there
-      # (Bouncy Bill: GameApplication.sSharedPreferences = new FilePref) stayed null -> FilePref.save() with a null receiver in SolonGame.gameStartInit.
-      import sys
-      p = 'src/runtime.rs'
-      s = open(p).read()
-      if 'Application.onCreate before the launcher activity' in s:
-          print('Application.onCreate already patched'); sys.exit(0)
-      a = '''            let activity_object = vm.alloc_instance(plan.class_name.clone());'''
-      b = '''            crate::vm::set_package_name(&plan.package);
-            // Application.onCreate before the launcher activity (non-fatal: statics it already set stay)
-                  let app_class = plan
-                      .dex
-                      .classes
-                      .iter()
-                      .find(|class| {
-                          class.super_class.as_deref() == Some("Landroid/app/Application;")
-                              && plan.dex.method_code(&class.name, "onCreate").is_some()
-                      })
-                      .map(|class| class.name.clone());
-                  if let Some(app_class) = app_class {
-                      if let Some(app_method) = plan
-                          .dex
-                          .methods
-                          .iter()
-                          .position(|method| method.class_name == app_class && method.name == "onCreate")
-                      {
-                          let app_object = vm.alloc_instance(app_class.clone());
-                          if let Err(error) = vm.run_method(app_method, vec![VmValue::Object(app_object)]) {
-                              crate::dhlog::app_log("e", &format!("{app_class}.onCreate failed: {error}"));
-                          }
-                      }
-                  }
-      '''
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous: activity_object (%d)' % s.count(a))
-      s = s.replace(a, b + a, 1)
-      open(p, 'w').write(s)
-      print('patched Application.onCreate')
+      base64 -d <<'__DH_PYAPP__' | xz -d > /tmp/appcreate_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Ac3AyxdABGICKfZjPwrWUV+KPl4ntEO4VjT86nxaoqCTZ2v72nBqKC8Die9DPl+x/lK
+      31UIj0BV2ORrfY8d1n3VKUft421TjAmguTnlDw+uqMjBCS82hMPv6VvXF+ZpF6vMm44r/N4rN1SB/Z8kHnQn5rnn5430cfwDPio3
+      zoCMaVFJW8CSkiU4jiMazTqbc3ZNPO6ueRZb/lCTNj0WpamK8UM4SMtkszTyh5foUPk3v81rUpq8QvjMou4ovZrH/KkmKOX44Vz0
+      U2AvUQN5XZUxiMWTlpuwhaD/ZB6/QI+jcLPkfzzuMLDCS7JrqWujuaVGHEU1hXMHL7uqrCsM6VtEhf5XABUmnGYl6o5wLPJaWznE
+      0Zg3GS+lVGr24v8lgQ1RVxF7wnGVbz2MIl+FLph6387QYU582Z+/4tC7SNqQzC9UgIaDu3yT5goywS6fWVxhHkyJNUPaKx6bhq61
+      ggbcqR0CB/yn6J8xf8EuKwT12y/Q7O27FPj34WP4tY8C+AJCYdgosSB7Hqtu1YeTs8Loo7hZx7stPTSLct334/xlVUEg0+wYqNRq
+      BBBRxLuY9LAFrnKn1oJCsIDQxiU+RW2rC+ICn9atr9eqjcjbZFw8sJ63DNi99yXBf/SpmIxHlRLTmaKG9Msz6WlDnigx4RzXsqZM
+      mc5ObH7sxErueAIhpySrCpUPK374/I83aNAvrw5Kav7WB+V8oCZcAcIwto270KLZ2j3o4l6x1BPujos1oryZXsrsSMe5PpxrS4U+
+      GINW50tbZ4l/dyM1d+UYUK63A1a/qWtnaK6HUToGqLGKiOiN1TbuHZu6T/fwExFxeZTFDc9vMfJ8AlaqF7kBDPikplT1fiLTHAAn
+      VNSWkSvlNq2mqCrEHQKZq96gDYF64qj+q72tcTHj6YPOV1ovTq6c5klMhz9Vfak3I0QE3j7V7TfFKLuU4KvaJeiDLDSwNJbyUzY3
+      9szfwtXHrol7pGq+zKFflRQpxEKGDeYgny7PP6xR1pBN71h7jwtG8FpK0LN4NsaQS8h/ZWoY0ohCFj1QHBPM5KctgFA0eDnf/8EH
+      KLoThFJ53Ioje/m2RnEEo6dsAIP/vTzjq6I7AAHIBrgOAADb9vZjscRn+wIAAAAABFla
       __DH_PYAPP__
       python3 /tmp/appcreate_fix.py
-      cat > /tmp/filepref2_fix.py <<'__DH_PYFP2__'
-      # Bouncy Bill (Adience SDK + mominis FilePref) boot hardening:
-      #  - com.adience.* (ad SDK, uses ActivityManager/PackageManager internals) is a no-op, calls return 0/false
-      #    (GameApplication.onCreate -> SdkService.isServiceProcess must return false and not die)
-      #  - FilePref.load/loadPrefFile/loadSharedPref/reloadPrefFileIfTimestampChanged are void helpers that read the prefs file;
-      #    a failure inside them (or a null receiver) must not kill the app -> logged and skipped
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'FilePref helpers are non-fatal' in s:
-          print('FilePref helpers already patched'); sys.exit(0)
-      a = '''        let framework_class = method.class_name.starts_with("Landroid/")'''
-      b = '''        // adience SDK: no-op, returns 0/false
-              if method.class_name.starts_with("Lcom/adience/") {
-                  return Ok(Value::Int(0));
-              }
-              // FilePref helpers are non-fatal
-              if method.class_name == "Lmominis/common/utils/FilePref;"
-                  && matches!(
-                      method.name.as_str(),
-                      "load" | "loadPrefFile" | "loadSharedPref" | "reloadPrefFileIfTimestampChanged"
-                  )
-              {
-                  if !matches!(args.first(), Some(Value::Object(_))) {
-                      return Ok(Value::Void);
-                  }
-                  let helper_code = self.dex.method_code_by_index(method_index).cloned();
-                  if let Some(code) = helper_code {
-                      self.call_depth += 1;
-                      let result = self.execute_code(&code, args);
-                      self.call_depth -= 1;
-                      return Ok(match result {
-                          Ok(value) => value,
-                          Err(error) => {
-                              self.framework
-                                  .logs
-                                  .push(format!("FilePref.{} failed: {}", method.name, error.message));
-                              Value::Void
-                          }
-                      });
-                  }
-              }
-      '''
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous: framework_class (%d)' % s.count(a))
-      s = s.replace(a, b + a, 1)
-      open(p, 'w').write(s)
-      print('patched adience + FilePref helpers')
+      base64 -d <<'__DH_PYFP2__' | xz -d > /tmp/filepref2_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AhVA8VdABGIBMjiCin28HgENP04f2kWCqBf/ByKeu796ND/EIZHSV6yS0VXgtCMnkXC
+      EZYAZnxytQ2mcg915zDeu5h4KyYiRZx6vmoNojTg5MwzKE+FM8DctOcr41MyQX7pQ2eQcdGBdR0rykxwHU6Tx7g7er8B43Vo5QkK
+      xZI8ub2Crvbq2nirf1NhKbzWZ+z8tyczPDcLbLrgE2ZARtMxNruO96VjVXfPxrfmqlk04eJAr9hG/OavoKkKs6Lby0Px9w9jYwjK
+      sOEI/SJbaR9pnCOVK0jNLGzcW1Po7kwI/rJqxAjebV/Lo/jX4Cackbsv1YurmgjFAj5ID578emApOGfAaAv/z+AWfgX4H13kyGZk
+      i2Lo5RZcqQigqYyCRRQSKr+OTdvi/3mMb4aC7fdi84hphq0U4nSW8qndHeLvI3ozuIHFXGjHxO9tJ/uCmceBST4QkfjlCWcEXkgX
+      5RfOkjFnlnKKfOuOQWJl2u2MzjpSV2DV5KUgS+PptVnza4qST4L1kOmbvRoE6Az2uvdyMn5etPvGgScFwPXQfFB81KCdkoQeIO2G
+      hszPjl+9mjFQoiXsxdBwjBiA3DkURABOunqVvqMpWB3b8lzrcsi0M30zbxCaiwPcXk6MNVIhMy0l2CniG31w+JCyGZ7s+nvQenUE
+      tnIpjgGEovqwXLhA6FdNdA2OFQKwJssyynaRXRrzJO+cAaBnHqmu84H5I/+sP20TV/X8qq4RC8EbMROw6aY0npvtpDXsvFYxcDKJ
+      dpZKecEU5KPCN3/HeYpcNGguaqFK/lQSCFgzfyiBFDQ+An/LhLLL8h6sncr2O1tnATPjZe/z9UTKexSILHoe5yeFs9YUljyo8MsJ
+      jThB0kmvIHOk1AvDwXiFakPkQaVR4R+qKSOWzfmFXcBDlbNBsW3vCEmO+b/6zXdTiG5FdlgUjXQVSfBhBJ0QjPojarDplldttTe0
+      30uAWem3ldDa3dvluYdCxevJHU8Cn2RyoN51v/55Yu3fkbXMAja2ch44aW0nmglylZv+Na0L+idEc7uMa5GZSGEROURuiik+1WPT
+      LKWlHD2pmTJa64BvxEgYdWifsbj0RWJ+U/NK2OL3JOj/eWFvSBX/UNFH1KNtS3BmstQqVWz/l6O5i4gVOStBpmijg7YNfZYZfqxs
+      bDm/uwLDNvVs9mv75ulUwWFl3s4b0g518mTwLV0siZ3mHSfLURl+3yirQUnYc4q9l1LgKje5RZ7t65VVxacp8JC25mmqhHJaKH0E
+      ziESc0t6Fbz6BH2Ii0uE1SQgcu4OAAAAACc0CYe+uefrAAHhB9YQAADfhXSzscRn+wIAAAAABFla
       __DH_PYFP2__
       python3 /tmp/filepref2_fix.py
       base64 -d <<'__DH_RSJU__' | xz -d > /tmp/jutil_methods.rs
@@ -1221,406 +1028,6 @@ jobs:
       MwABlQXuCAAA7rutfrHEZ/sCAAAAAARZWg==
       __DH_PYJU__
       python3 /tmp/jutil_fix.py
-      base64 -d <<'__DH_RSJF__' | xz -d > /tmp/jfile_methods.rs
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4BHtBGldABBolY3CAs+fyarwRof2ohLlpL/dGNRLvNf86nfQCG6sn4AE+t20RumwzeLJ
-      0BK+VTr6dZKX6KCv5VNY8yTr8RMWEDGweWFwCEGeajzdWmBW3P65RBpn3lR/FTnkYzXiK0ea2OddHAzocb/ls6dX5RJYxEDLT8QU
-      TaGq6h1M9vq3g2Nbd5pYGqEKcIupbac0SxpiDwZlk3M6aLhNA3R0Ea6wky2H36Zclq2oe+N/VHaDUUj8L2WQemBvBg83frJebSYm
-      T8SS/oJ9zAqJJcRPUGYd32oYN3SynK8U6MXADBB86z25gFy0DZpAF+2kylleClHWJYrxNK73xlgzHRMEAr9/LSoSslQo9jgWmfO9
-      YkAQ/YgkB59mEsRRaq594ski/PtpWJ/XJqdPXaJz6i5o7IuvI0BQX8LDHKIKQESsECjqUEACTwWLA8ur+iIelmLIwUsGNoPIM2So
-      iX0yGnurMaz5m8FRH1LHUJxqV4rNp89xStQUyer2rVaQttaa1LpY4s5sW2nDxr9ATuz/iB8o8cdvSuhORPQG4QXFgWdafpc7JTO5
-      wCQZVSOwbKWkUOA4OBY2M6vgfpgX+/jaNiglwvokquQ6QWtf2fsjDjZBmx0WfDGmSualft4hy7QFIRZ1VbNLdVAxbL7wNKhBW+fq
-      CP/HXaFTErqSFOjWaPqQdvzpu3PBPFtIKRZ/Lq6CsI73gl/cnw0eL8cv3EXVkNPAab+AAPkrfQh/H9DeMp5XyMMuz1yibhgkDgIp
-      bhwSimFD2iCAebfr+5/CGCq5jHwQbdNBhHorJbbKg69K6evp1vNhBZR4usnekGNopFcWrwF6CYvF6kxmb7efEOBpfmUrDgj1ZG4o
-      qltdzyZFCx/9f4m5O+C6qkB74ACKnttDXDXFbtpdoqeVYSsPi/Qj/usVFO9CN8W/hTZEo8BkkiWrt+3+kXCNfXIPpADn/uFSCPGj
-      8nqtfknRZ5DCuqFKPqLo2sfCAc/FeMQtzL3bfCaiDpt2RdPJ8850xrgKkFodnAuYXYTO+6ONDpdPx4+3HlReyIXNYVKbDOhQJwvm
-      HtwLjAT4ZG6JkFGiISunb53Dkcl+WjN/DRRsxnL17tG5vc46ttHIVFOJxb7FsLigEKtjiYi15FmmJ+IZ4Sajapdz/R68YnxmQXBS
-      utpbEhL585SKzcJv7aZxFwAl9hbqgtvqNuaJHmsVF3cDipDC9HwT92aoJ/d4cGxsdjRPljzx4eD49sInun9AZy73N3Yb9GCBLT5u
-      87+AKRoWT0Fg45zQGO0M+QfTDmR+90IvDOgBKULEVJRUdgJtqZMp6EOCfHWCJE3Xwvvhv9C3vfVlSoylqmOKx5YENds6oW8uwWeG
-      QG6DVUx5/vN8ZbIMMNaEa1RwF/maXF4euVSwyrnWfYWKGCYngglkjakC3w6galFMAvFGy+Ej/+0xh84t6psmg0P5FmhsIs4hcN/1
-      9xUbCxBZK1DRJkX0TSxXwqts7lYSAhaLTfwqZ0KYurRbFdsAAAAA14JL3gem7AsAAYUJ7iMAAHX9k4yxxGf7AgAAAAAEWVo=
-      __DH_RSJF__
-      base64 -d <<'__DH_PYJF__' | xz -d > /tmp/jfile_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ARCAjBdABGICcbCZhvQXXQjjrGXh2hWyQeT+FB6rpIFOToVgOwn06Ef7xdCDHyZLGk+
-      aNH3ieGd2kxFagf/LpoqrgmrhXnV4aYfi/AcoP4Vr6Iwe8OK43fZm6b+dRKmpivumWQj0+tI3T7YjQLbhRNyspIv6ZJmEWan3waM
-      aCVWYhjmMSDW5zPmSWsAaykx8Hb8ZS3pzwQMA5HQdQHN2FnzRbfveX+tS0tAxXCLbkn5v3mzUKeiwGYpgPLU+i4rIBfowmGI2qSZ
-      u6pT577GlpZsgCzyVx+knoGvnEZpJZVquJpDg0fdtmvMkV0INnfnb4xluXshT3B/5b4ClHD4Bb1KRG5kR50PPPFpxTYJ/8BpQ4LD
-      v8Uvoy358Tx6Sr2+IXKg0tKuEY2lk9IXgN1roz2IFNuprXlSgCy59vn4heA6wj4gEZQlUPzqmipX/4nqPRzt13LUutynkPOubrML
-      jGU0y+dhDVCYbkgZGY6alpWm3DnEVhdCA1jiXcsdhLVUiH4Qye5O2Weklf5lL2NjmPw25EPO78oNz5z+TnrRBFoV4Dv24sgawU7w
-      f+toOJM6UB1MDjVc9gdMFIYAmDHLJAxv0JNkaajgcWFtwcPQwZXfl4p0/I4bi9QqmatRx5ir3868VzKzgIqZ5nD3U6+wwZ+1ijrQ
-      ApkXaTeGGbdXr/s3vI+4GvlzGOC+xHnxWxCQOjPAhV/SN0RYbOxRSDfhR7gJtl+LqMvJWnAfAl0Dno2esDshfvKkAPr4ARK3KDLN
-      AAHMBMMIAACCvBQ6scRn+wIAAAAABFla
-      __DH_PYJF__
-      python3 /tmp/jfile_fix.py
-      base64 -d <<'__DH_RSJC__' | xz -d > /tmp/jcore_methods.rs
-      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
-      __DH_RSJC__
-      base64 -d <<'__DH_PYJC__' | xz -d > /tmp/jcore_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Ad7A79dABGIBsfBjUxoxCu4kaXHefNLI2tF2W4hlEC0di9WUV+Stt6UzexNVmKwDCzq
-      CjU2QKAfthqMJYrxwjSvnUeOBC4CcS41TAn2CChAFL4/M/i0N43d1F3osl+ATTUXzc+Scv03UJ/cdEeXaLCTeMzOj36X8g+EjkOz
-      0EGqAdqL1Bku94u0jl/FSNhktLLeA+nA6bXCUyOE9Pfn8o0fPKQHaTLu+aw99PlcXrtufRE0wtzk752EUzFu45PZRcMhgBOhvzAo
-      be/mVOEV+wz+fM9bqxHovJL9Cu8T5QqPhFVOrzlzF2E/RvqJS96aDuLJ/GqVvXNuoEWaL3S1Ba7uZvm8EUBx6olXdkA0THMh7MnR
-      HHH8wfCTKUQKu7muJfkiU2MO5BoC0JrJiGWVG4D9tmGqDnQkbeqWeV4tVa3/7dk+u00wdPE7qpw93zKYFP2Yau+YUatV/SO65IVu
-      4L2Y7A2TU2wV6AQIWp3dN3REF6l8eoJeyus9Vwldy4byBmU+lauGU0uneBCNDCKjQmMTgy4EkdNs/ROmBZNGYr5fsS3tKwN3n7RX
-      1nSTIuLF3qKhopKYL3q39mGwv7XHRYoSOxiFuyPBOV0OdVzIZHQHtVr7m7gZLQrSP0dF+LmZ6zsnELS4pVI8qJchot1XrYQ/TXyB
-      t1re0y84fMqrFI3VjmO+h+AyHqKGnJCuhsYnqin4pCUigplL8+o5RZS8vU04PPdnU6qA9gLmGysUnQNwgjMCkMt6gcAcqPdn3GwN
-      tb7g+IA77yXemMTteLEj4GKUoJBUy0PEqhVrUle342Sfy5D67AvawrAB70Dr+zWA+uVnQ86sseYjte88D89avtnV6UsGcaV4p4Ll
-      c3iQd0b/NnonDCL6z37bfBDL7zJDr8zwhQhS4WsxIu1elXAwamEM6uwC3XAQAec8wT7Od73dIGfstDwkvh30UhtlgN+W1LVcoOfD
-      VrD5WAy9KCIlwMVa0BFixgSi857ok1QTd+HBXWrSXGYfbKk/r6qEZoHxshphuIrCHWVULAwjpwMRgxT3QTkjr35E4Xgvvg77y4tB
-      xyieGxHnYmLq4qKtur2SGKhJ0URwIWP54uNlecmpQw2Mnrd7Clhsxunj/WyHO6SAslY0U8Dao0zyNW4LyRHC8ubyjpXQ8gvwHMML
-      XsrH1NKPBrS2ejpiDEYcka2iKw04H+6DKmQNQ78uUZyab4b1He7qUvidAKrtG4fMGZBaO1bxezKeM+qutENVZPFV16iKj/i9QBPb
-      hq6BWCXNUTJt9naTo8AAAADBA1XduljmbwAB2wf8DgAANGCiz7HEZ/sCAAAAAARZWg==
-      __DH_PYJC__
-      python3 /tmp/jcore_fix.py
-      base64 -d <<'__DH_RSJJ__' | xz -d > /tmp/jjson_methods.rs
-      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
-      __DH_RSJJ__
-      base64 -d <<'__DH_PYJJ__' | xz -d > /tmp/jjson_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ANMAcRdABGIBsfBjUxoy818NnkQ3u385iRCJQnoIRZ0YvkosQruEyNEuRDQqyJiS0LG
-      r4LzHBJOPmO3VyzDu3gxe/VFnh2ROvcZj4Tth9lQz7B/2A6qsBp2aLTT9qowYVNSuQ4qYUURZZR+N1Sr5pWrgdYo8BubCDnQphRV
-      j3LG9xN/Vct7qRgxJpyoYUGG7DXGzNKj9cHjkSoYarxLorscJjzep67knIgWoR9qecJAXGbx9R2wAqEqPGVxtV4nYyrBzWl3hUei
-      +Q8nL0adqPKQhK4n5S97yM0WXWXPP1c5GDAsNBCYMleGnGkvKDEQP0bimuamYhtxSunBm/y/4vH1Pz0xQpswi8rkaL7uLzh3WhiD
-      c4SY3yub14QbpvaDYKxZym1mYYY5W11cqwzk0c24pfQasPxhn2i4xF6bHUG8n7dq41W4sCe/Ef6DIVdPV5kt5GHkBBY4e9vmjNJm
-      VaZ2aA/rBz9CKz94gQI/vgPBh7MVbZfXJEzknhQaLeux5PoQT8oEzZNL20MHLCTosDRyljCTulckAR2ziZh5HnZU88rC8emd2+8d
-      QzhsC5fnatCAZ4VxR8hrgNXl/xHVed/3pbpi8AzTmDtLALrealDLHhwbAAHgA80GAADm/xsSscRn+wIAAAAABFla
-      __DH_PYJJ__
-      python3 /tmp/jjson_fix.py
-      base64 -d <<'__DH_RSJT__' | xz -d > /tmp/jtime_methods.rs
-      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
-      +a8VscRn+wIAAAAABFla
-      __DH_RSJT__
-      base64 -d <<'__DH_PYJT__' | xz -d > /tmp/jtime_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AihAxldADSbSme4Ujxz98E0CgCeUVRsz3l+Ta6rHs/paPq3QB/qgK8vAiPg38XMiR9a
-      DE8lQUMZhsJaYFvep1uLyDT3qG2Lvxupu93ItHK1aFX2YEYt2F6e9wfc25m8BxFfbB4H9Ua0OOOJW5Oe9t8WGfDS8EdxQZ8bnKEv
-      o5nOCA8gRLxD4HKdBTle8hCtzlD6GF+I6oL85qQKEb9OUpLpdu4rC5VGWiD2EbcmzFsU1TuijqLMksaqWPWvjIsnbXPXY3HQdu2E
-      EwHDHKoyWtjd8sF7k5J6dxrOZ2adBqmPYn8em0VbbEvw6UhqXbEBurXldfALpL2KsxWJQP3QQvt9faDF2ixLP+6BoJDJkOOFBcv/
-      /pBSuGdUmQ8HVOsJpAeRnaV1e+VryHgjfxzHBWQfEbPITnru4XuGVcZh6s4jNRVSgat4+YKSuSLvrrY7ld/wh8hObtqk6AD7XYXB
-      2r+mrxO9Bcv1Iw+w0uJXmlxD4ZXbizsvR8SVCg9r9Un68soPBqMQG5IqvxR3dfkaiCLtklPaZ2RbDsBu6AJckdO00/3ie6kuInPh
-      x6hHtpEpctyU0EUpMH4nYl6YKfDjWKFYXZjfLDgtdu5CmTLmqKRQXHhHxrEBSDzUKowzf6Of3bwKzlbQxw7JtkiTYTZ2MqDs7epU
-      APVpfG5JNds9vrzWH1RxHZ7FO4QS76yr/FwFJ+Jr4EjPuylAAM8GvyANIrqBSsWzvt5rbyJx/X8d5Yqtdq7tYVxqPbtGWclU2DBI
-      k1LPY8x2bO9oMudi0r/qsdHb+KZSTSUMLK75rrIPt83RTi4FZVToku1w4Zam25BoRzziIq4AzpVcvap09fUJ0lLTwuV4qw80WZyi
-      JPWnbhMSv8D69JSQRxH8qvAQXzLi1Elyn3bN5FFXdqIvVESXk67qya7/yDcYMpRmjnermdbqTLH5xMNTBH85Xml9CTnXkSoMEeH8
-      N9akaN1HyBEh7ZoJSU1/Q86i0Q6lFVTc9JaIbqG+iRcypBpJpj8rxFwSH++dWy8QFFt1tPZIHdTpqNsT1Pz0PIxwx+VTEd/aNBgA
-      AAAADPwmSZ3EWcMAAbUGohEAAHK7lPyxxGf7AgAAAAAEWVo=
-      __DH_PYJT__
-      python3 /tmp/jtime_fix.py
-      base64 -d <<'__DH_PYAE__' | xz -d > /tmp/apperr_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AJvAWldADSbSme4Ujxz98E0CgCeUVRsz3l+Ta6Pe1WhzDU1ZZnINjlQ3X/wDrWfT3RO
-      js1iT8ae2racm9xCd1z+BfqLqo6C4q1iLOQMVMF8unhdDAFFa6CmzntMA9aMEIRZ8856p3uUPfNfeAZy7DbzAsKAJrZ7ivt7+FY9
-      vo8bbOPsodxsuzyNh3mhY63DW2o00eUB4aSdjAFAXjkG5EV/K8aLKeYS7H0TX1TqFjbouagk0wkge5ACNkMKZlYhZ0MDQXPd/vZP
-      D031kvv7dBAWUPDfRzd+zT48WbK3yxgUuKiDmRHHQ+easO+0rf9m4RtsUEErD+PY9V6hNLDSv8KW94RdYL0f4Zgf9x+4nX/6FelV
-      Unwnf5PYhLO5pQNoxnEOlZMhB8zzDn5n6srqrzlZgGKIHRuRmHb4t8Vu9ZEAvvT5iFBZtr4hTuDhmYTQi4apCKDjilX9GAKrm4b3
-      31LS2NdU4tLBziP89tiE0BQAAAAAYO9U6uu4nOwAAYUD8AQAAB2V50uxxGf7AgAAAAAEWVo=
-      __DH_PYAE__
-      python3 /tmp/apperr_fix.py
-      base64 -d <<'__DH_RSJB__' | xz -d > /tmp/jbb_methods.rs
-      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
-      __DH_RSJB__
-      base64 -d <<'__DH_PYJB__' | xz -d > /tmp/jbb_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AOJAfxdABGIBsfBjUxoxWaGgSTx51hLp3LoSrlfApO6aWC94cjX03jTwwoZii0wYGks
-      PzWPaEUzks5SXd67QJbRU4GVY4dafwgpo5DgZccwRWZs/RqSCfP7GP5JZcREWA595nmTgELHvGjFoLMG9f7a99puZAYT2TqooF9W
-      awRybfuFhLm+GZJU/F+5gmFveAXq4W17P9certC0pp5+Q2t8xfJcI/dLBMGyX/EPycuhl+rtKw10iNNoY/IHa4dyZgZs+2RCB0lf
-      VSaM45ziSMkmJweQdZ62ep6aiWQzrrLHkcWqhwy+jm6C5uF+Qusbq4yGwwO8zQZsmKgchYUkwbjXGHstN1JP4Q/GD1HdEKC6hxUp
-      5sDtSC+focvF/+qikBe4BjEJp343m3pn4tVFZ5smcduoK4p883w4yrXnXj0Mxg5O7lySlsUJEJigN3Er+/w5NQWYqC9i3nWC6L94
-      8JqwJYN9GzzZ5p2O1yD4s1SVzt7CKK7XGSCR37csjLxJOb4G6QhiVRRON4X3LbjH+4BbxW6XAU2D9ERbNOcEylOD1uHHYgmXIA+H
-      PmAmOOsyLjPttl7nOhPteZpaUEOyn/uwBVdgCbhihOvEOz8DV4ifTGJsBsii9ygRKn7F3A4Bpn4ZVM7w0AqpFj0a3HGcYIGwpA5p
-      MFHe5KkHmeGMNs1IhlAA1MNKP7lv+twAAZgEigcAAOmmS0CxxGf7AgAAAAAEWVo=
-      __DH_PYJB__
-      python3 /tmp/jbb_fix.py
-      base64 -d <<'__DH_RSJM__' | xz -d > /tmp/jmore_methods.rs
-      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
-      BFla
-      __DH_RSJM__
-      base64 -d <<'__DH_PYJM__' | xz -d > /tmp/jmore_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AYYAsldABGIBsfBjUxonn3+OISyQj3bHrwWx6o97qUAD25lBwOlQZfrm3hvoIqSFiGY
-      AbUVcBL1vE6RPo6RX9pZXFgpNcaB+hBvF9PrE/SVcB8tD4v2s4dUolcqgemdvpLMK6+pbJkbysJ7GivPA+VtA9OxqHVxSC7x6/6S
-      gC6UNjkAkX/iwySNJ7ZopA0ztzHdNNHYQ01CMeG7h5AyKVxmW/RMSNVYsCsmk0NMfvnh5/w4a8PhL+uraUlOv/+Z6m2yDZRYA/eD
-      dh6elNnvmrST3vz7A3gg8BBSNFcXsqvJcZDcz8ChS6mrKX9/WT1aZYFbi7NdSIoH6pBOfMBn6WnOvUjPKX1sA2TEVEZ81U3S94iJ
-      /NrxvX7ep4g+DkiBHJyGTJc9ovKU9exlWsgj/j8iMkAaIHS1ANVw0QHaELrzGJ6/ByEvxScz8Shw2CYkxDbv95lwdK2q/n8ew12I
-      xyHKyflAQrRpc7x7MSw3trlxmtqGu0cl55VW7vycpgQ0vTdCqxz+BZa2sArCI9S7ULnxE6IwGh91NuYVlyO2+CA5kAF2ed0xoFlI
-      cFDoQF76T9f0vvOeNHorrYdLaYA37cBiI3Ih9TkexIRatsP6M6Fjj2OVJtZleCtv4YXZLT0bQutYSNdsu89Hs4pkEKggt+q6LYCB
-      kBk89smVjzUvcXc/Ai8B1NXURY2vCfgg0qJ/0dVi2mMRiEy0Qt+lpYGjYRZ/98pk4oPJELp01vKeCZJP+ljNLOKOgTenMqlfvTD9
-      smT1+qNGvvW4jpwcR8w8T5xVHLWlPsORkx8aqI2N/DacmhJny8nEgm/TSlxa1h6RymcKsmmRSkpsxncmAD1AnCH6g14aYCZqFjRE
-      r+bUJ97mdig5UgCErte/gWeCGYUbSWg/wVFhQpkQjAJuis02neRNSItaeCU+yTVjIPHurfM9YQqoAnW1He1KOMZ3kIhwAAAAAO8B
-      e8c8E3taAAHlBZkMAADWhm6EscRn+wIAAAAABFla
-      __DH_PYJM__
-      python3 /tmp/jmore_fix.py
-      base64 -d <<'__DH_RSJX__' | xz -d > /tmp/jrx_methods.rs
-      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
-      __DH_RSJX__
-      base64 -d <<'__DH_PYJX__' | xz -d > /tmp/jrx_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AM7AeRdABGICcbCZhvQcxpud8LM89eUKG/9MKocXKBn/jseBXzFjSrTJbYBnb3oP/n6
-      Q0oRZP7kk3CcakIM9N8SSQC1WWJyDmBpoVidwAi0ZRL+kWKTAYlTTvf2cQbGvpzCvvDfScwFtcVcsbQ30FnVcY7NSeWl4URj8zu2
-      TRE7q6nBhYqfwOYfwyVQRUsQfNlhIKwkbEGz2Q3crazaRJGPgt+Q1Sz48b7DBG14Q/QGyPKHR7RfG+EsG2REwrzseASGooAREPGW
-      tIM8DPijQkbPIAsTUBwfdZO3wnEQEa8avZlCXJN4OgLvcnuL+Qh1LhZRsufDidItR+EVjYGQdqOF8mTKoEUbuB7ua2+bFmzfnSha
-      l7LtRJkhhMURmLnC9E1sUTAF34KPZ5klXthK1N+06skAnC22u7RBoa8nNQ0UPEBKw2ck/c5uIgDAWUU7vEgi/C8i8xycizOCFGM3
-      +ASJffeBrHjTAq6UHutW2Y/ZEiI20LyVF8m6Zsj58e1qhEx1g8GR68SppKx5wQoJfXm1S8nrl78rZDzO2b4HGfUJCBPXvn9SgKxe
-      rKW2+aax9jnnpx9MviYWYBH/59FRo5pYUgEmhaKG+LbqkVGb6WTLaHH/LYPuzbe562nVCDWmvNzCLnXaY4pKKgAAWEFJ+IIhOPQA
-      AYAEvAYAAFXrTHuxxGf7AgAAAAAEWVo=
-      __DH_PYJX__
-      python3 /tmp/jrx_fix.py
       base64 -d <<'__DH_PY16__' | xz -d > /tmp/services_fix.py
       /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Ak2AuldABGIBuj50cuFvuSK7cM/hHOILUpZ0xX/qSziPUI3S5b/urgy21/RXoYlTlM/
       KyMix1rha8Yji7xHAvyJXavyYG20Usdaz8eLs6UNvq2U5NWRL13hrY9EiCrrdJwcVIPaxXQdFpyDZdb/QypkMdVy4ryUAVeocO8o
@@ -1657,74 +1064,46 @@ jobs:
       print('patched System.gc')
       __DH_PY17__
       python3 /tmp/gc_fix.py
-      cat > /tmp/steps_fix.py <<'__DH_PY18__'
-      # Launch (non-frame) instruction budget: game constructors (Armored Strike RSL/a.<init> etc.) need far more than
-      # the 100k/1M default. Frame mode keeps its per-frame max_steps budget untouched.
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'LAUNCH_STEP_LIMIT' in s:
-          print('launch step limit already patched'); sys.exit(0)
-      a = 'if !self.frame_mode && self.executed_steps > self.config.max_steps {'
-      b = 'if !self.frame_mode && self.executed_steps > self.config.max_steps.max(LAUNCH_STEP_LIMIT) {'
-      if a not in s:
-          sys.exit('anchor missing: instruction limit')
-      s = s.replace(a, b, 1)
-      s = s.replace('#[derive(Debug, Clone, PartialEq, Eq)]\npub struct VmConfig {',
-                    '/// Non-frame (launch) instruction budget.\nconst LAUNCH_STEP_LIMIT: usize = 300_000_000;\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct VmConfig {', 1)
-      if 'const LAUNCH_STEP_LIMIT' not in s:
-          sys.exit('anchor missing: VmConfig')
-      open(p, 'w').write(s)
-      print('patched launch step limit')
+      base64 -d <<'__DH_PY18__' | xz -d > /tmp/steps_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4APVAftdABGIBgeyQin20KXkQ92J7eW76PwxyXTR4gsdL84bOJjLkNX/Iq+01RhUfYP1
+      SmwCf+8l1i/oGIZFkRYkI17NuigmSnyazXe2/q05xU3FnLga44HnQ0KUOlJnI4CG41Nbhy8RPk2hkoAgqd6ALzFqLcv2oTkEEV9o
+      ZaTYAKoUTlR9vfchlR0EORrBAC22lfYW6dTXvk9KTH+pXFU+PJISmZ//ASjPgy9kb/FPDJVzgATkTBkQAWAEhQAUbcOtBUGZh9HE
+      OEXdow14RQGAnf6usKkpUE5sW7AasR4ItcHMSUHNdcKX9LzSbKbYbRpD5BUbSa97rXK5Ns9p/8TvdIdtHt51WYw6+IXqww2Ym8vV
+      8qkGdIIbCzdr2GJLIOBsvjnFr0xDbxABoAF2uvjOnrEhWnV91GXdfG8eTUZDrHcz5XsVT9PPKzXtEe2TWA/ls+N9M3Lr36Pd+2+p
+      TgxE/v7+f2gMN8ZBbNMvDvz2MhqVYUAfiRq9LkDxi3Q7X3uQeePm1yOupXipklfFAu1uO40EjfNosSrqdeg8fuTM/rnF+BB430wN
+      MJeXZU83mL0dsNCJ+JleGkE7xGxGVVdn9J2b42RJrdX8rIVv4bLrVv+AVjAfNo+jMeVFoTpbDWhprdhkzh732kYDAprcg8oxFlvB
+      8GdxQUIYzGltIu8v5QAAj5oZm3OvEDIAAZcE1gcAACakxjCxxGf7AgAAAAAEWVo=
       __DH_PY18__
       python3 /tmp/steps_fix.py
 
    - name: Fix const/4 sign extension (-1 was loaded as 15; broke `j--` loops in quicksort, RSL/n crashed every slice)
      run: |
       set -e
-      cat > /tmp/const4_fix.py <<'__DH_PY_C4__'
-      # const/4 vA, #+B: B is a SIGNED 4-bit literal in the top nibble. `((insn >> 12) & 0x0f) as i8` yields 0..15 with no
-      # sign extension, so -1 became 15. Armored Strike a/h compares ints via cl.k -> 15 instead of -1, the quicksort in
-      # a/f.a decrements j below zero and dies with `array index out of bounds` (pc 68); the loader thread RSL/n then
-      # restarted on every slice and re-ran all resource init (~13 s/frame). Arithmetic shift of the i16 sign-extends.
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      a = 'let literal = ((instruction >> 12) & 0x0f) as i8 as i32;'
-      b = 'let literal = ((instruction as i16) >> 12) as i32;'
-      if b in s and a not in s:
-          print('const/4 fix already patched'); sys.exit(0)
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous (%d): const/4 literal' % s.count(a))
-      open(p, 'w').write(s.replace(a, b, 1))
-      print('const/4 fix patched')
+      base64 -d <<'__DH_PY_C4__' | xz -d > /tmp/const4_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ANlAjZdABGICOfZ5cwQFDI5UhIJp/Xi+iWNdPT/hBbddvW5Dmc5Rht63VbOfPNUKUXf
+      wz20CT0RHeZxZYrtl9FkAlJea/T3JhT7Ajzq7OcIi/Z3g4WdDtjvU0CLGE+ClmwJjv4hOx5QMY4NmiEHT1tdB0+nN0TU2MsvSuq7
+      RcP14MhOp/OlZ114rTwQT8KSn+QrrQS+Eo58iptTIMJhV1TSaUit/Dcr5PMyx9NO49dzPJQ74DjhvNpnP0eKQH1xi3oJm0qwng53
+      6ABI/6DT1iqufwxs/MVYP9iu5GWb2Rro1SjFD9mFmugSfDwkiv7yod2qAYJG2BLm++dS9PiMfxZuhYT+FbHyt8sl8IWktcWWLXNS
+      jN34dlS8RTXmPMBF+7eGDZ+iDpTKFPG8OnhzaPsPWaK2Ze1Z8Am/sjjDl6L6gh9QaSuEXN0dujzcgsIQkgUbSmHbAt+H6jMvHh35
+      e6/EjU3voFfGAZjh9w0RWOKCFXcXox4ixAdO+3TfuPum+OR1P0N67mZVHhvdzku/nsGzXcNXSGYiCDKKr0R/aDubhGgIUNvstXXO
+      CKFQkx7eaP3TLcAdChVuLGpHJ4ZjK4nxGJxMR7Zlnw0ntrhWjO9kqeku+dWnhVoRrWIBMHXBIQA8ZXbbep8zosFEmMsfK/nSNje7
+      vW7zoJFTH1QfueJzwdbZ2seIUW+b9ewjF6HStspMTJI7k1ZkQB3c8vV18fQ6BKsoup2wOvLFUlF2FIHLHasRlD59stnUS7UAAAAA
+      CILsXrv3sOsAAdIE5gYAAG+tup6xxGf7AgAAAAAEWVo=
       __DH_PY_C4__
       python3 /tmp/const4_fix.py
 
    - name: Fix aput opcode (0x4b was executed as aget; caused endless array-init loops)
      run: |
       set -e
-      cat > /tmp/aput_fix.py <<'__DH_PY21__'
-      # Dalvik opcode map fix: 0x4b is `aput` (int), 0x44..=0x4a are the aget family. The interpreter treated 0x4b as an
-      # aget and started aput at 0x4c, so `aput vA, vB, vC` read the array instead of writing it. Array-init loops like
-      # `for (i = 0; i < n; i++) a[i] = i;` (Armored Strike RSL/a.<init>) then never terminated.
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if '0x44..=0x4a => {' in s:
-          print('aput fix already patched'); sys.exit(0)
-      edits = [
-       ('                0x44..=0x4b => {\n                    let (dest, array_reg, index_reg) =',
-        '                0x44..=0x4a => {\n                    let (dest, array_reg, index_reg) ='),
-       ('                0x4c..=0x51 => {\n                    let (value_reg, array_reg, index_reg) =',
-        '                0x4b..=0x51 => {\n                    let (value_reg, array_reg, index_reg) ='),
-      ]
-      for a, b in edits:
-          if s.count(a) != 1:
-              sys.exit('anchor missing or ambiguous (%d): %r' % (s.count(a), a[:70]))
-          s = s.replace(a, b, 1)
-      open(p, 'w').write(s)
-      print('aput fix patched')
+      base64 -d <<'__DH_PY21__' | xz -d > /tmp/aput_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AQSAhJdABGIBQfx+CTQOtdzYm+09sHRG1sU7Z314uA1/l0O2fclnft2I0QVt7jtxS6L
+      neQIu2SVPL582WYrtEnCav+p4d9eYuqSSiCE8JHQsPLdjKUbBKkmKlHy1rllwOFHuS3/GNuuKP3mh52/HVkXIZd9nRRN9CrqPK8a
+      p0NxLqTM4XYOxWC/8olgkQxEFyHHAyUWKAXCYIUcOGhbu4BrQqip2jGIONyRJdLHoGEYS3+6km02HQ6J0oH0Y+mVYp7OIsDT7wpj
+      ifyJg4zv9h9S4pMMR9OLy5zb15Hm+REQ8zAs17ZvfHvUkt/0Cc1lnJT9tLPpSFUTKsjuxQoQBao9EXuGtgx4zr0nRUMFJwUQBbw9
+      A/pXSBsAVH5/dgYOAz0SRrotO2iI807bLeEscMXuh0qPmJC+sUBWym/E1E4ZasZQ6c7k2FBk0ghOgUGBpITKqY8zJpxi472lktf4
+      SQ9AHe5PLhdCXtdzwEBU+PNlyZI39kT7aIvNNULSZfPC+4PK0wbDlhB4wwAUI/LWrYAR9poR5uQsj10VNsh5JezOIU6XedwAyNBQ
+      O+/TpxY0zoNVa1n4e1+p94iwNs8xzcs0EY8I7tzmFyrXEgRTIqcbSARELCn2/LDP6sCXCOpvJx9YMk+tZVwMAtuomwAyd7uzGJDu
+      KedOlJnMWBBvAaEylxizmeRTMF0ozod4x01idx9/zAXQQoaDAAAA5BdBZ+ZRP2IAAa4EkwgAAHEdJbSxxGf7AgAAAAAEWVo=
       __DH_PY21__
       python3 /tmp/aput_fix.py
 
@@ -2010,24 +1389,14 @@ jobs:
    - name: MotionEvent getters (getRawX/getRawY/getPressure/getSize/getHistorySize)
      run: |
       set -e
-      cat > /tmp/motion_fix.py <<'__DH_PYMOTION__'
-      # MotionEvent.getRawX/getRawY and friends fell through to Value::Void (0), so games reading raw coordinates saw no touch.
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if '"getRawX"' in s:
-          print('motion fix already patched'); sys.exit(0)
-      a = '                "getPointerCount" => Ok(Value::Int(1)),\n'
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous (%d)' % s.count(a))
-      b = (
-          '                "getRawX" => Ok(Value::Float(self.object_field_float(receiver, "x").unwrap_or(0.0))),\n'
-          '                "getRawY" => Ok(Value::Float(self.object_field_float(receiver, "y").unwrap_or(0.0))),\n'
-          '                "getPressure" | "getSize" => Ok(Value::Float(1.0)),\n'
-          '                "getHistorySize" => Ok(Value::Int(0)),\n'
-      ) + a
-      open(p, 'w').write(s.replace(a, b, 1))
-      print('motion fix patched')
+      base64 -d <<'__DH_PYMOTION__' | xz -d > /tmp/motion_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AM5Aa1dABGIBiiKAdWErC9rBm22VjJ1B69WWa+DojxnhtWiLlSVuHcuk4bVQPVI2S3+
+      UmDM9GpzQG7JOv2IJdtHIO4AFmDpiNCiZ/cYLA5Gvd/Pkh3qYdt758yI9QODz1UGLn+PkRZyqj3cGJHiAXWR0X4e1D31T2qeMxzT
+      a7V9dXxmhvq1VQsF/Fu3sZJ1bynpitnj2zF7ItgJC/jOGqPZzCbViy8ZvbaW5Kz7svQN4//5pcP2ZYe6Wqfwjebzg8Sw9m2BjPLL
+      C7KVKkfZk6Uoaum0Qq5W4qxTBsQPMzl3NdMAuu3+XMlupG1rFdxu6LywD8iISfWcBVDextAk0i6AzB4f32lr6Ev3+DLNl1s/iL9m
+      qyEImfLFSdf6U9dbhIAfr+ZkGpcM6hbn02qeiaNkSOGyEZMImbyTL0aZaXlTodWZ0zUOBx/m9hEqWlZTbjBvCjAb2h7dlvIvUdJy
+      G2bYzfrUH2i1mNfIco+A2ns0cMPl975oOcqxXqOspSjZGFsGAenf3XTscA21l7wmNkEr5eSQZ01aSFRVYVo3eg8G4LDG0t1G0vyB
+      ltdYwKH+c2/oBgAAAADg7Adsl4g1fAAByQO6BgAAPTNQxLHEZ/sCAAAAAARZWg==
       __DH_PYMOTION__
       python3 /tmp/motion_fix.py
 
@@ -2056,24 +1425,16 @@ jobs:
    - name: SystemClock.sleep outside draw-thread slices (touch handlers call it) is a no-op
      run: |
       set -e
-      cat > /tmp/sleep_fix.py <<'__DH_PYSLEEP__'
-      # Log: "touch dispatch failed: framework method Landroid/os/SystemClock;->sleep is not implemented ... in RSLSurfaceView->onTouchEvent"
-      # RSLSurfaceView.onTouchEvent throttles with SystemClock.sleep(50). It only existed inside draw-thread slices, so the first
-      # tap aborted half-way and left the game in an inconsistent state (draw thread then spun at 6M steps/slice, blank frames).
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'dh_sleep_noop' in s:
-          print('sleep fix already patched'); sys.exit(0)
-      a = '        if class_name == "Ljava/lang/Thread;" && method_name == "sleep" {\n'
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous (%d): Thread.sleep' % s.count(a))
-      b = ('        if class_name == "Landroid/os/SystemClock;" && method_name == "sleep" && !self.in_thread_slice {\n'
-           '            // dh_sleep_noop\n'
-           '            return Ok(Value::Void);\n'
-           '        }\n') + a
-      open(p, 'w').write(s.replace(a, b, 1))
-      print('sleep fix patched')
+      base64 -d <<'__DH_PYSLEEP__' | xz -d > /tmp/sleep_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4APKAkJdABGIBgiRleCHBJWhznPTMM1jvpaTKYSJx5Yv5YaiL3pQMoS4bwqER+pntE/P
+      GMgwYsFOJMStmM2dbK+QXEjV3Zzjy6HCXwQiKF5bUaIcpQjv6G5O8e0NyDbEnqVRyqf9L0fDeqZ0H5C6QLGnOfDnmwtlC/CtLWoy
+      QINHHMP85iR12n5RlWaH+otuX3cuGI9f2fyt/j+XnIkM2qQFUUqSSc8CY+xLFHnr3SrQz20hKJNFHhTXQP2IG6IZbTH1RpkCtviM
+      Ypqcz8X2AvzBQurGU+Al8sdGufd+Z/4oJQ4rQ7kDxWpopDTEnKqvakq7E/RpjWV84ZYCLzRrdh1NXqyeBOK2fUsK3v++jt4S3d0F
+      YvXIuNLzPir4IB3sCkLWFS/B1OABIJ3VZ7+yhQIQSluwTAsR2PmJhBBX+gK5dVNyhzeYS2teysEt6hghAdU0yQoPuMzYeNGQpkrU
+      zYKkyZtbecpLZCvqHFyqMibAMwMn8llPTTwE9hFCTuFOGp8tMzhbjR1kbOKIXHCBte9l+KkK0+UbZR6/kMNHDh1xfY4ikJ+lnE2T
+      XffgVLPIdRI3+pUZqPF4TL9HHJtge1XBKyR3WQkc7ekOPdYYDOoKjuUTlkneKrVg2yhpdbj3lBGNSoZX4Jc9zfBM1X4DeKs7sLLY
+      cCl6stykMCC2k/MjwzSyAKtFXsUPmyFaqz9X46auozZ80LbNkTQHMWBI1bnUWVSVY18/Wsnk3pFnoQoEoSse7AqRQIRBAVE+GBqw
+      nD2j5sCQB34AAAAAJXBgZtgN1b0AAd4EywcAAMBw4rqxxGf7AgAAAAAEWVo=
       __DH_PYSLEEP__
       python3 /tmp/sleep_fix.py
 
@@ -2124,23 +1485,15 @@ jobs:
    - name: Object.notify/notifyAll/wait as no-ops (cooperative threads)
      run: |
       set -e
-      cat > /tmp/notify_fix.py <<'__DH_PY26__'
-      # donuthle.log: onStart/surfaceCreated aborted with "framework method Ljava/lang/Object;->notify is not implemented"
-      # (RSLSurfaceView$a wakes its draw thread with lock.notify()). Threads are cooperative here, so notify/notifyAll/wait
-      # are no-ops (wait inside a thread slice already yields).
-      import sys
-      p = 'src/vm.rs'
-      s = open(p).read()
-      if 'matches!(method_name, "notify" | "notifyAll" | "wait")' in s:
-          print('notify fix already patched'); sys.exit(0)
-      a = '        if class_name == "Ljava/lang/Thread;" {\n            match method_name {\n                "<init>" => {\n'
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous (%d)' % s.count(a))
-      b = ('        if class_name == "Ljava/lang/Object;" && matches!(method_name, "notify" | "notifyAll" | "wait") {\n'
-           '            return Ok(Value::Void);\n'
-           '        }\n') + a
-      open(p, 'w').write(s.replace(a, b, 1))
-      print('notify fix patched')
+      base64 -d <<'__DH_PY26__' | xz -d > /tmp/notify_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AOOAgddABGICQfR5deG3CTxz84KrHTKY7qscWvHFTOKhUCHTBBIlRioaAuyII8pT+90
+      8WB2hMji3T6Szw5arVzNWVUsB1KVQlJrIdHxkugsTOaww7jd0qaW2s8HamaU+HDOv7nzwuY0bXt+heTISXr9pBXbhL4kje6EI72r
+      kpPPqqv6rKATmuIEKREaA3K80qvB5CQThoDCbA8n1xfYUG2jwTadlnSEbtOH1sapAdr4DnV1wEsdjYKT+3GZKC2CthbhYHBdFGZu
+      0CvcsG7EyEnGpmp2NrxdIRhWZMO3MYCTDn0XHSz8rK6DLrAGIwOgYRgOxMauoBm2Pz6slnWzSUH6IJG/EYtAUrdzxFmdxhpuf0z3
+      jGW2RjPX4WvpmCyjLNgpoayarLugnWjDwCq3nuqLXnJJvS8eSuzSRXBpbc0ud6V3kcikqoyknSqcxL9LtP/tEVtab0CK4YHcSJAS
+      apYxPHkJ3aFOr8Dh0zXbDG6878Yhku2NPH+yMQk2oui6DvzwvEdSTcxWGeKXNPoyPW32CXHqi38rllwYn6B3MxdnFrBvC50Ju1ny
+      USl36dIVOFWiWkxtZqBSnB/wMJMnxQDMacfkN2X6K/7LNOMuzDdc0hjThTJAVFmdoZDr5Z+S1ZN2cdSteEJ7w384clkq6o5KWxm/
+      059euGDiqzkSehuv4+BwpcKiPB0uu1IpEwAAu5CI0DKMtSgAAaMEjwcAALWhKBmxxGf7AgAAAAAEWVo=
       __DH_PY26__
       python3 /tmp/notify_fix.py
 
@@ -3370,95 +2723,35 @@ jobs:
    - name: Touch handler step budget (a touch handler that never returns froze the whole game for minutes with no log; now aborted after 2M steps with a TOUCH-HANG stack line)
      run: |
       set -e
-      cat > /tmp/touch_budget_fix.py <<'__DH_PY_TOUCHB__'
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      if "TOUCH_STEP_LIMIT" in s:
-          print("touch budget fix already applied")
-          raise SystemExit(0)
-
-      def rep(old, new):
-          global s
-          assert s.count(old) == 1, (s.count(old), old[:70])
-          s = s.replace(old, new)
-
-      rep("const LAUNCH_STEP_LIMIT: usize = 300_000_000;\n",
-          "const LAUNCH_STEP_LIMIT: usize = 300_000_000;\n"
-          "/// A touch handler runs outside any frame/slice: it used to get the 300M launch budget (minutes of frozen\n"
-          "/// picture at ~1.4M steps/s with no diagnostics). Real handlers finish in a few thousand steps.\n"
-          "const TOUCH_STEP_LIMIT: usize = 2_000_000;\n")
-      rep("    slice_limit: usize, // DH_LOAD_FIX",
-          "    call_step_limit: usize,\n    slice_limit: usize, // DH_LOAD_FIX")
-      rep("            slice_limit: THREAD_SLICE_LIMIT,\n            slice_events: 0,",
-          "            call_step_limit: LAUNCH_STEP_LIMIT,\n            slice_limit: THREAD_SLICE_LIMIT,\n            slice_events: 0,")
-      rep("self.call_steps > self.config.max_steps.max(LAUNCH_STEP_LIMIT)",
-          "self.call_steps > self.config.max_steps.max(self.call_step_limit)")
-      rep("""    pub fn dispatch_touch(
-              &mut self,
-              view: ObjectId,
-              action: i32,
-              x: f32,
-              y: f32,
-          ) -> Result<Value, VmError> {
-              // dh_touch_target""",
-      """    pub fn dispatch_touch(
-              &mut self,
-              view: ObjectId,
-              action: i32,
-              x: f32,
-              y: f32,
-          ) -> Result<Value, VmError> {
-              let previous_limit = self.call_step_limit;
-              self.call_step_limit = TOUCH_STEP_LIMIT;
-              let result = self.dispatch_touch_inner(view, action, x, y);
-              self.call_step_limit = previous_limit;
-              if let Err(error) = &result {
-                  if error.message.contains("instruction limit exceeded") {
-                      crate::dhlog::log(&format!(
-                          "TOUCH-HANG: the handler for action={action} at ({x:.0},{y:.0}) ran {TOUCH_STEP_LIMIT} steps without returning and was aborted so the game keeps running. Stack (outermost first): {}",
-                          crate::dhlog::last_error_context()
-                      ));
-                  }
-              }
-              result
-          }
-
-          fn dispatch_touch_inner(
-              &mut self,
-              view: ObjectId,
-              action: i32,
-              x: f32,
-              y: f32,
-          ) -> Result<Value, VmError> {
-              // dh_touch_target""")
-      open(p, "w", encoding="utf-8").write(s)
-      print("touch budget fix applied")
+      base64 -d <<'__DH_PY_TOUCHB__' | xz -d > /tmp/touch_budget_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AmEA6ddADgIA6IQvl6XipD1+J/vQ97YzbnGtfOF7s6pg+zclDx26K2aOqJ4e4mFyDBG
+      kd49SQcAv51dSgeGa1KGXEx3L0VaYbCDk25lEQdLPgmlQ6AICo2FwDTp6FDG+rWeNJ8C1sA8sc2H6U8yx56WjYQrq15KFU4EkOik
+      JH8TNWl+lyc4mgJX/HSl3O062TBRXip5Nj6xql3jcyct5pi8++1eB9vNqCFWaVqYPkU5HrDGViKhnsiIghzj4vOLccemC5kOBihC
+      khgXJl0hqwgXLyErWmw/V62p2tG4hul8S/EcwbH3AgXpDQODjTfvlPUToVo/WMPrQ8fctJ91pcbL6v2QMUGQAvQ+B8j6YQSp8UKl
+      +fbRhyVfwnQCC14O1s21TuhThofDE2EvpeeaibsdOXgephoDBPVXfdnWm6SoQBCUR89ksiY0gdh6yPhnqkcBJmZrzN4oeoqIioDo
+      qI1lLBMWhxXgHr7p22lv7QhCL/BsPhPvW6rgczQ/EKXMMTxojRtDDiXBos6aZc3ydprcZGB6GctjFLeQLwMVwczl3jf8POCOBLjZ
+      lb2ucwYZFYrL+vjYORZv8z1g5MMUVmBn/2VkrpU+NRapNn2j207/Kf3LEcZW5PpuTmqd6SUOMdFPav9SoVPOAZdeTljnKI1aTaku
+      znmoDxs5OVzC+bS4P/7kyrIfCh5KvMo20Zh1G1O1pJapgJ0GcuNVVH56GH8ocZbh2MZR4Ydynz5Zh0HhuXTiaJusijDbAyAsaap2
+      ZBxi3DcCy9Qulj4ArTT7vIaZxqHe5qbX/yDtgQTv1YA4WaoDE0lyieWXcWWdqXUWe1eTO2bZ0elVN9nDoiMN1bjcxK6q8TiTtSO9
+      9G4ETj1bSFMjYtXEf3yTVUeIFn5lPhiDpximQ8YoK97CH5vFoZCxmNESTDcfzhlpfJhD5JesYCgF810JQ06EOJftU98CNgnDXPaH
+      yQMlAFThnL3wfHfSFOgXl39OtaBxCoS4TzN1PCnwKlKFTNAy+qgwy1pR344Y1cKYavVMt8GEXW8RlAaWqg6GlfNIq5WAq8EXjbay
+      kXNgKyBaJ7PKTS2ZAoaiuKGHJ12ZJeykh4cJgU7FOBFSy/Odd9K41tLo+/Dg4ii02tvAQ1DWmNsjuzZotpBhkkLPyXXv20+UHJhl
+      FpMkq5lX5ewGNLeBi9jwc72VIFapLRIwtcq/3kLgGGrfhc7ZZxJTbYgnUe4mc2BP7AoGirWO7rghXuyMG4IsVDz6AADKbOhUG4Cv
+      5wABwweFEwAA9z/uIrHEZ/sCAAAAAARZWg==
       __DH_PY_TOUCHB__
       python3 /tmp/touch_budget_fix.py
 
    - name: Vibrator shim (Vibrator.vibrate was not implemented and killed the draw thread right after a unit was placed)
      run: |
       set -e
-      cat > /tmp/vibrator_fix.py <<'__DH_PY_VIBR__'
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      if 'class_name == "Landroid/os/Vibrator;"' in s:
-          print("vibrator fix already applied")
-          raise SystemExit(0)
-      anchor = '        if class_name == "Landroid/os/Handler;" {'
-      assert s.count(anchor) == 1, s.count(anchor)
-      stub = '''        if class_name == "Landroid/os/Vibrator;" {
-                  // vibrate(long) / vibrate(long[], int) / cancel(): no motor to drive on iOS 7-9. Used to kill the
-                  // draw thread ("framework method Vibrator->vibrate is not implemented") right after a unit was placed.
-                  return Ok(match method_name {
-                      "hasVibrator" => Value::Int(0),
-                      _ => Value::Void,
-                  });
-              }
-      '''
-      s = s.replace(anchor, stub + anchor)
-      open(p, "w", encoding="utf-8").write(s)
-      print("vibrator fix applied")
+      base64 -d <<'__DH_PY_VIBR__' | xz -d > /tmp/vibrator_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AM2AcBdADgIA6IQvl6XipD1+J/vQ97YzbnGtfOF7s6pg+zclDx26K2aOqJ4e4mFyDBG
+      kd49SQcAv51dSgeGcOicUa5uGqjSZgEDrDw6Hya+tsp28Ie7zEzR/YkVWs49l5EUqbRTRAtmjzUaUvzSC79Hb6mHmn6R2tuLi8x5
+      zzJzGbI73W0/DG3/TzJU7SnWy0XUP4j9uT9Nf87zwkcAiN53yeZjVNImbmFiAGRNOAVH5u9FYZMV5smJOcgLFwyrKAr5spN5ryF3
+      GY+ZVyB+w1h53Tf6dfTeWFMB9cwIDSsEckoCwyx9UzpKHRimm5w+PCGWtPNFXn6N5D+4Jliddv4IBGKpGzrKr+5NA02uRILRcIkP
+      uRTPA88F08l7EFw9GpLqyN2xOx2ocqA/XN6gO45s6Gxgnw+qrX3PM0GqxT0n1xs5pGnDjc2ZZWdsXjsLWLnYfSfjmxjgJ+S6ia0O
+      LNLH3PfsyaLmqXuEn5q41LDElVqFUkWJpWWr01YLEY2pY0q+g/ypRFESPDeQW1gqjq2r+EaTg1HhuoyMFwVQ4lAXHDzAme6JiRXU
+      XzJX48x+1vJnpsDu/7L1Ayy1qsnzWfhCEBo3KsIA1eiUwZBN/XIAAdwDtwYAAMh4IWWxxGf7AgAAAAAEWVo=
       __DH_PY_VIBR__
       python3 /tmp/vibrator_fix.py
 
@@ -3490,89 +2783,52 @@ jobs:
    - name: SecureRandom shim (SecureRandom.<init> was not implemented - Google Analytics session id generator killed Pixel Rain in onCreate)
      run: |
       set -e
-      cat > /tmp/securerandom_fix.py <<'__DH_PY_SECRANDOM__'
-      # Pixel Rain: "framework method Ljava/security/SecureRandom;-><init> is not implemented ... PersistentHitStore.loadExistingSession".
-      # SecureRandom extends java.util.Random, so it is served by the same JDK-exact LCG handler (seeded from the clock for
-      # <init>()). Must run after the "Fix java.util.Random" step, which writes that handler.
-      import sys
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      if "DH_SECURE_RANDOM" in s:
-          print("securerandom already patched"); sys.exit(0)
-      old = 'if class_name == "Ljava/util/Random;" {'
-      new = 'if class_name == "Ljava/util/Random;" || class_name == "Ljava/security/SecureRandom;" /* DH_SECURE_RANDOM */ {'
-      if s.count(old) != 1:
-          sys.exit("anchor missing or ambiguous (%d): Random handler (is the Random step before this one?)" % s.count(old))
-      s = s.replace(old, new, 1)
-      open(p, "w", encoding="utf-8").write(s)
-      print("securerandom patched")
+      base64 -d <<'__DH_PY_SECRANDOM__' | xz -d > /tmp/securerandom_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AN5AhZdABGIBogSOrtsPH+0eF+efE4ZFKM7Q6RpQ0yDKGzcjSht/loV1DGS6pmu8MrI
+      B5k8UaiiNFlEJUTGtb3Dn+fnPwnUl4UdDPA52bH14V/AYrSuExhm1E1w9SOjWEZfKPVQS1FAwbjfGdJQstImy6qD/ydBBM2lhhKI
+      j1svulqpaJtr/yi4bTtUPqAFsR7T0TWFNxJ3CRNE2WmNGFpmMm1iyBo3hSYwRVaI4OZVYH8/wzW8RiyUxMHfBp1s0Hsk/ky1JERD
+      4+P5ljvaW5mR9fUbDKS9BFW/jOkTp3opCOJ8tFRQ5B89012nFbpkszE7fbgGmOkObV2HQWQpPC9htX6/FCIDJpQo4aN8pb++ftxk
+      LEAdOXyJI1p/kpMp/304Ht35nHoT+ywjaEr5Fp+T8BuT32wGkDcFRmG2UQX4TKvxJILCD7GRbKi293JSG1Qu1zpOhlIPLqiXZVdP
+      i/MUphsuG6lAHFPqsSkLOf95ndfQSf5LlATbvQRUpE1sn6sHRImtoXgNBq3EfcQnnsy94nK4TKeP9iEGAbpG1K9o/+ImW6s6kyUp
+      JGAkfLLzP11Fjj1cJXfmohwMCx6CD4GyJn1rurwLlAXhcdcRdcTAQij8omiGGV3GJdFkFkhCfvU9de/u0vTgloaXBxSt2kQD14WQ
+      rY+w+MpxM673TSEA3853tzEuOIcJRv01uByUoJFuOR4pV56zQqEgAAAAAKvefnhgtjaHAAGyBPoGAAASSoGMscRn+wIAAAAABFla
       __DH_PY_SECRANDOM__
       python3 /tmp/securerandom_fix.py
 
    - name: org.apache.http shim (HttpHost.<init> had no code - Google Analytics NetworkDispatcher killed Pixel Rain in onCreate)
      run: |
       set -e
-      cat > /tmp/apachehttp_fix.py <<'__DH_PY_APACHEHTTP__'
-      # Pixel Rain: "method <init> has no code ... in Lcom/google/android/apps/analytics/NetworkDispatcher;-><init>".
-      # NetworkDispatcher.<init> does `new HttpHost(host, port)`. Lorg/apache/http/* is a platform library on Android, but it is
-      # not on the "framework class" list of call_method, so the VM looked for dex code, found none and aborted. Treat it like
-      # the Mobclix SDK: host-provided, every method is a no-op returning void/null (there is no network stack to talk to here).
-      import sys
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      if "DH_APACHE_HTTP" in s:
-          print("apache http already patched"); sys.exit(0)
-      a1 = '            || method.class_name.starts_with("Lcom/mobclix/");\n'
-      b1 = '            || method.class_name.starts_with("Lcom/mobclix/")\n            || method.class_name.starts_with("Lorg/apache/http/"); // DH_APACHE_HTTP\n'
-      a2 = ('            if method.class_name.starts_with("Lcom/mobclix/") {\n'
-            '                return Ok(Value::Void);\n'
-            '            }\n'
-            '            if method.class_name.starts_with("Lcom/badlogic/gdx/") {\n')
-      b2 = ('            if method.class_name.starts_with("Lcom/mobclix/")\n'
-            '                || method.class_name.starts_with("Lorg/apache/http/")\n'
-            '            {\n'
-            '                return Ok(Value::Void);\n'
-            '            }\n'
-            '            if method.class_name.starts_with("Lcom/badlogic/gdx/") {\n')
-      for a in (a1, a2):
-          if s.count(a) != 1:
-              sys.exit("anchor missing or ambiguous (%d): %r" % (s.count(a), a[:70]))
-      s = s.replace(a1, b1, 1).replace(a2, b2, 1)
-      open(p, "w", encoding="utf-8").write(s)
-      print("apache http patched")
+      base64 -d <<'__DH_PY_APACHEHTTP__' | xz -d > /tmp/apachehttp_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AZtAsFdABGIBogSOrtsPH+0eF+efE4ZYabcqmaRy59JomrF/5raMawVar4vZ2+j8xjx
+      bXgmaNTIRY59XctFYzzM0PZAJJ42zogL9fWC+011gNWm4/WZMT6yFrYXzn063qIoh9rvi5zmB3y1Q4AIpeGbMHh+oh8siwRjTFsx
+      3TUDFoN43U/WokeUeOSX3QNyUdzip9aWD+xZ63RUz5Ykyq2vijEYTrbDjmxonqAJgtb1rRctIbDfyQEouR+WvI2ozWy87h7kaHdz
+      MQrcZ+hRUth8DNGINzFDACw2YB5mpSZids229qQEZVN0wbHWldY5TbpwbAwXkHHjeDvFwnuJjTyEyDK9pcm5Zdpq8C1qsYpPTcMY
+      5TmFZOCEdxgu8SpStGyv2lt599jNE/jN5Q7O7BZbrPlGU33MI8dFCOS19jdoDlXwF92QSq2PaAnEujNfyQk4Zf7Cf3x0UnXWWeK/
+      CV8LAZIgaDztKu5Q/iXZ8G9V9pNPUE7vzjtnUu03gYIOAqGf61SfUjuNihd4b1wThTkVjuUspi41EVfW+4de3ptEeiVPOFraymEN
+      TjcR8+oN4o2Ydtb3jxVCkyWd/8KuyGYGqf54chfxovAP0+i7MkCIl8FSiZqmBw+eiLRoFpiX5xHlDkLElqdUlgROh93ApXpQroi5
+      Yzx5dJjusa8KZPqoZbPR9pf3576ICbaftn9HmDcgozMSKO9DHj8S4PqmXLbcAqRdHDq5xefxjF3s0Td0Dcd4fBBtW8nc4mvzeCTs
+      2WIYdbGKw6od3lb2K/ssmSoyjd5Cj0etaou/dyyKVOdfPjXq3aqPh2cGHpg6p0xYF4aAJZh0c0rk/LM9ZqTkDdz3WKeXHWHPYehX
+      3pKX8JwLrSA0pkhnU35zzNaTcWAzJA7f//4BAx7UPYnYAAmmscLM3s4/yiYiliHfodND3cetCN+7JkRhawAAAABxDIvLze4YIQAB
+      3QXuDAAAM5uvmrHEZ/sCAAAAAARZWg==
       __DH_PY_APACHEHTTP__
       python3 /tmp/apachehttp_fix.py
 
    - name: HandlerThread shim (HandlerThread.start was not implemented - Google Analytics NetworkDispatcher killed Pixel Rain in onCreate)
      run: |
       set -e
-      cat > /tmp/handlerthread_fix.py <<'__DH_PY_HANDLERTHREAD__'
-      # Pixel Rain: "framework method Landroid/os/HandlerThread;->start is not implemented ... NetworkDispatcher$DispatcherThread".
-      # HandlerThread.run() is a Looper loop that lives in the platform (no dex code), so it must NOT go into started_threads
-      # like a plain Thread (the cooperative scheduler would try to call a run() that does not exist). start() is a no-op: the
-      # analytics dispatcher simply never gets a worker thread, which is fine because it has no network to talk to here.
-      import sys
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      if "DH_HANDLER_THREAD" in s:
-          print("handler thread already patched"); sys.exit(0)
-      anchor = '        if class_name == "Landroid/os/Handler;" {'
-      if s.count(anchor) != 1:
-          sys.exit("anchor missing or ambiguous (%d): Handler" % s.count(anchor))
-      stub = '''        // DH_HANDLER_THREAD: android.os.HandlerThread without a real looper thread
-              if class_name == "Landroid/os/HandlerThread;" {
-                  return match method_name {
-                      "getLooper" => Ok(Value::Object(self.alloc_instance("Landroid/os/Looper;"))),
-                      "quit" | "quitSafely" => Ok(Value::Int(1)),
-                      "isAlive" | "isInterrupted" => Ok(Value::Int(0)),
-                      "getThreadId" | "getPriority" => Ok(Value::Int(0)),
-                      _ => Ok(Value::Void), // <init>, start, run, setPriority, setName, ...
-                  };
-              }
-      '''
-      s = s.replace(anchor, stub + anchor, 1)
-      open(p, "w", encoding="utf-8").write(s)
-      print("handler thread patched")
+      base64 -d <<'__DH_PY_HANDLERTHREAD__' | xz -d > /tmp/handlerthread_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AXaAw1dABGIBogSOrtsPH+0eF+efE4ZFKM7Q6RpQ0yDKGzcjSht/loG+vamXPRnnB47
+      3EnFOoppdYuLGmQvBHGiSH+izwL/aa/GouHUNpwMHjLbC6ICfrm2cRJcB7zqe/rX62AbVTKoe8srNAymutCGR+m5hOQSIg+5cR36
+      jeHPp6XxUU7o2eAuFXwmceY9ffMsqx0fiZ2qjPmmy07Futyv5FFWhbgjM/dQpf8MBNNOu/VMqdKDIZ3qSXTuOYiwpAqLN86ffibh
+      T5q8ABA92LnNkJ7VGGqF6EAroY3oSZXWOOmgVVrfzuQ8UlG17z8p1GIU1Ue3Y/uV+ucfSiloaOcYa5Gp+vqz4qcSqFdqHTl75CQR
+      wpAt3phJplGq2NxxpxXOiD9JBgZnps4wCid2AsoubMRJsf99IUMqL/xiO+rACnmd7X7yfN1dsHJ62eUkYhPwJe/pkBF/eYNXalWj
+      p2TYNs3IWmKMsI0L0LN3ZYnNSQhnehRUL0ak09PF3s17iE5MceHHsXpCTM5UaPhgGwbKkhF6DvtbxIF+pjxkfr1Dukje4Gs1SgNE
+      M3hdo6+qmi6IH2GzzShgHOCr4MepLB0cnnfMn4QO0qICTV4EIs7OWyuPsYtT6fAo4rFLO/P3gN5M/A69uA7LUrihGApOqk9aVHqV
+      H+57aOjMg1fYbULkL7ImJ6Q55PADfk1RWawZwDJQ04akilWOhr/d71Dxd/mDj7/IB4ZzHW7/88hecH72/E3Nt6rLK2mXW0ftjI2b
+      TR86RQTPCF+mj9eP4gJAdbdIV3Fak9zXihD70TSGrP8oKOQNLyWPr5Ox+aQt6yx4X6z+Gobyzj0TPZNX0yfUAcJqE40a3yUYG3kO
+      D9eqLAHrjoVQ7FPkC699aWUGsf1oF+yV37qbwsKNFI7BQQFNIeiHJSO0BtUHqbdXgXO8kjkVA0Zm1pA1+d98ulftxg6qBJmVdGAG
+      /ep2m+ODrw4Ps0CzcJeK+ILSYcRdXEzCI4n6gR1OcTKk3L1w/ruAnQfx6p8DZWc7g5yEc2cjqpXmWedDqmAAAAAAuQtjvJ7ht84A
+      AakG2wsAACKwBo+xxGf7AgAAAAAEWVo=
       __DH_PY_HANDLERTHREAD__
       python3 /tmp/handlerthread_fix.py
 
@@ -3678,46 +2934,280 @@ jobs:
    - name: res/xml support (Resources.getIdentifier/getXml, XmlResourceParser) + Intent extras and Activity.getIntent (Tower Raiders loads levels from XML)
      run: |
       set -e
-      base64 -d <<'__DH_RS_AXML__' | xz -d > src/axml_pull.rs
-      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
-      AABQaaPuscRn+wIAAAAABFla
+      cat > src/axml_pull.rs <<'__DH_RS_AXML__'
+      //! DH_XML_PULL: a small pull-parser model over Android binary XML (res/xml/*.xml), for Resources.getXml().
+      //! std only. Events follow XmlPullParser: START_TAG=2, END_TAG=3, TEXT=4 (START_DOCUMENT=0 / END_DOCUMENT=1 are implicit).
+
+      #[derive(Debug, Clone, Default)]
+      pub struct XmlAttr {
+          pub ns: String,
+          pub name: String,
+          pub raw: Option<String>,
+          pub vtype: u8,
+          pub data: u32,
+      }
+
+      #[derive(Debug, Clone, Default)]
+      pub struct XmlEvent {
+          pub kind: i32,
+          pub name: String,
+          pub text: String,
+          pub depth: i32,
+          pub attrs: Vec<XmlAttr>,
+      }
+
+      fn rd16(b: &[u8], o: usize) -> Option<u16> {
+          b.get(o..o + 2).map(|s| u16::from_le_bytes([s[0], s[1]]))
+      }
+      fn rd32(b: &[u8], o: usize) -> Option<u32> {
+          b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+      }
+
+      fn parse_pool(b: &[u8], at: usize) -> Option<Vec<String>> {
+          let header = rd16(b, at + 2)? as usize;
+          let size = rd32(b, at + 4)? as usize;
+          let count = rd32(b, at + 8)? as usize;
+          let flags = rd32(b, at + 16)?;
+          let start = rd32(b, at + 20)? as usize;
+          let end = at.checked_add(size)?.min(b.len());
+          let mut out = Vec::with_capacity(count);
+          for i in 0..count {
+              let rel = rd32(b, at + header + 4 * i)? as usize;
+              let mut p = at + start + rel;
+              if p >= end {
+                  out.push(String::new());
+                  continue;
+              }
+              if flags & 0x100 != 0 {
+                  // UTF-8: u16 length (chars), u8/u16 length (bytes), data
+                  let c = *b.get(p)? as usize;
+                  p += if c & 0x80 != 0 { 2 } else { 1 };
+                  let l0 = *b.get(p)? as usize;
+                  let (len, adv) = if l0 & 0x80 != 0 { (((l0 & 0x7f) << 8) | *b.get(p + 1)? as usize, 2) } else { (l0, 1) };
+                  p += adv;
+                  out.push(String::from_utf8_lossy(b.get(p..p + len)?).into_owned());
+              } else {
+                  let mut len = rd16(b, p)? as usize;
+                  p += 2;
+                  if len & 0x8000 != 0 {
+                      len = ((len & 0x7fff) << 16) | rd16(b, p)? as usize;
+                      p += 2;
+                  }
+                  let mut units = Vec::with_capacity(len);
+                  for k in 0..len {
+                      units.push(rd16(b, p + 2 * k)?);
+                  }
+                  out.push(String::from_utf16_lossy(&units));
+              }
+          }
+          Some(out)
+      }
+
+      fn pool_get(pool: &[String], idx: u32) -> Option<String> {
+          if idx == 0xFFFF_FFFF {
+              None
+          } else {
+              pool.get(idx as usize).cloned()
+          }
+      }
+
+      pub fn parse(b: &[u8]) -> Option<Vec<XmlEvent>> {
+          if rd16(b, 0)? != 0x0003 {
+              return None;
+          }
+          let total = (rd32(b, 4)? as usize).min(b.len());
+          let mut pool: Vec<String> = Vec::new();
+          let mut events: Vec<XmlEvent> = Vec::new();
+          let mut depth = 0i32;
+          let mut off = rd16(b, 2)? as usize;
+          while off + 8 <= total {
+              let kind = rd16(b, off)?;
+              let header = rd16(b, off + 2)? as usize;
+              let size = rd32(b, off + 4)? as usize;
+              if size < 8 {
+                  break;
+              }
+              match kind {
+                  0x0001 => pool = parse_pool(b, off)?,
+                  0x0102 => {
+                      let base = off + header;
+                      let name = pool_get(&pool, rd32(b, base + 4)?).unwrap_or_default();
+                      let attr_start = rd16(b, base + 8)? as usize;
+                      let attr_size = (rd16(b, base + 10)? as usize).max(20);
+                      let attr_count = rd16(b, base + 12)? as usize;
+                      let mut attrs = Vec::with_capacity(attr_count);
+                      for i in 0..attr_count {
+                          let a = base + attr_start + i * attr_size;
+                          attrs.push(XmlAttr {
+                              ns: pool_get(&pool, rd32(b, a)?).unwrap_or_default(),
+                              name: pool_get(&pool, rd32(b, a + 4)?).unwrap_or_default(),
+                              raw: pool_get(&pool, rd32(b, a + 8)?),
+                              vtype: *b.get(a + 15)?,
+                              data: rd32(b, a + 16)?,
+                          });
+                      }
+                      depth += 1;
+                      events.push(XmlEvent { kind: 2, name, text: String::new(), depth, attrs });
+                  }
+                  0x0103 => {
+                      let base = off + header;
+                      let name = pool_get(&pool, rd32(b, base + 4)?).unwrap_or_default();
+                      events.push(XmlEvent { kind: 3, name, text: String::new(), depth, attrs: Vec::new() });
+                      depth -= 1;
+                  }
+                  0x0104 => {
+                      let base = off + header;
+                      let text = pool_get(&pool, rd32(b, base)?).unwrap_or_default();
+                      events.push(XmlEvent { kind: 4, name: String::new(), text, depth, attrs: Vec::new() });
+                  }
+                  _ => {}
+              }
+              off += size;
+          }
+          Some(events)
+      }
+
+      impl XmlAttr {
+          /// Attribute value as text, the way XmlResourceParser.getAttributeValue shows it.
+          pub fn text(&self) -> String {
+              if let Some(raw) = &self.raw {
+                  return raw.clone();
+              }
+              match self.vtype {
+                  0x10 => (self.data as i32).to_string(),
+                  0x11 => format!("0x{:x}", self.data),
+                  0x12 => (if self.data != 0 { "true" } else { "false" }).to_owned(),
+                  0x04 => f32::from_bits(self.data).to_string(),
+                  0x01 => format!("@{:x}", self.data),
+                  _ => (self.data as i32).to_string(),
+              }
+          }
+          pub fn int_or(&self, default: i32) -> i32 {
+              match self.vtype {
+                  0x10 | 0x11 | 0x12 | 0x01 => self.data as i32,
+                  0x04 => f32::from_bits(self.data) as i32,
+                  _ => self.raw.as_deref().and_then(|s| s.trim().parse().ok()).unwrap_or(default),
+              }
+          }
+          pub fn float_or(&self, default: f32) -> f32 {
+              match self.vtype {
+                  0x04 => f32::from_bits(self.data),
+                  0x10 | 0x11 => self.data as i32 as f32,
+                  _ => self.raw.as_deref().and_then(|s| s.trim().parse().ok()).unwrap_or(default),
+              }
+          }
+          pub fn bool_or(&self, default: bool) -> bool {
+              match self.vtype {
+                  0x12 | 0x10 | 0x11 => self.data != 0,
+                  _ => match self.raw.as_deref() {
+                      Some(s) if s.eq_ignore_ascii_case("true") => true,
+                      Some(s) if s.eq_ignore_ascii_case("false") => false,
+                      _ => default,
+                  },
+              }
+          }
+      }
+
+      // ---- resource registry + parsed-document cache (process-wide; one app per process) -------------------------------------
+      use std::collections::HashMap;
+      use std::sync::{Arc, Mutex, OnceLock};
+
+      #[derive(Default)]
+      struct Registry {
+          by_name: HashMap<(String, String), u32>,
+          by_id: HashMap<u32, (String, String)>,
+          docs: HashMap<u32, Arc<Vec<XmlEvent>>>,
+      }
+
+      fn registry() -> &'static Mutex<Registry> {
+          static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+          REGISTRY.get_or_init(|| Mutex::new(Registry::default()))
+      }
+
+      pub fn reset_resources() {
+          if let Ok(mut r) = registry().lock() {
+              *r = Registry::default();
+          }
+      }
+
+      pub fn register_resource(id: u32, type_name: &str, name: &str) {
+          if let Ok(mut r) = registry().lock() {
+              r.by_name.insert((type_name.to_owned(), name.to_owned()), id);
+              r.by_id.insert(id, (type_name.to_owned(), name.to_owned()));
+          }
+      }
+
+      /// Resources.getIdentifier(name, type, package): 0 when there is no such resource.
+      pub fn identifier(name: &str, type_name: &str) -> u32 {
+          registry()
+              .lock()
+              .ok()
+              .and_then(|r| r.by_name.get(&(type_name.to_owned(), name.to_owned())).copied())
+              .unwrap_or(0)
+      }
+
+      /// APK path of a compiled xml resource, e.g. 0x7f060003 -> res/xml/level1.xml
+      pub fn xml_path(id: u32) -> Option<String> {
+          let r = registry().lock().ok()?;
+          let (type_name, name) = r.by_id.get(&id)?;
+          if type_name == "xml" {
+              Some(format!("res/xml/{name}.xml"))
+          } else {
+              None
+          }
+      }
+
+      /// Parse and cache a compiled xml resource under its resource id.
+      pub fn load_xml(id: u32, bytes: &[u8]) -> bool {
+          match parse(bytes) {
+              Some(events) => {
+                  if let Ok(mut r) = registry().lock() {
+                      r.docs.insert(id, Arc::new(events));
+                  }
+                  true
+              }
+              None => false,
+          }
+      }
+
+      pub fn cached(id: u32) -> Option<Arc<Vec<XmlEvent>>> {
+          registry().lock().ok()?.docs.get(&id).cloned()
+      }
+
+      /// First level of the game's levels.xml (attribute levelXml/levelXML), used to start the in-game activity without the level menu.
+      pub fn default_level(read: &dyn Fn(&str) -> Option<Vec<u8>>) -> String {
+          let id = identifier("levels", "xml");
+          let from_doc = |events: &[XmlEvent]| {
+              events
+                  .iter()
+                  .filter(|e| e.kind == 2 && e.name.eq_ignore_ascii_case("level"))
+                  .find_map(|e| e.attrs.iter().find(|a| a.name.eq_ignore_ascii_case("levelxml")).map(|a| a.text()))
+          };
+          if let Some(events) = cached(id) {
+              if let Some(found) = from_doc(&events) {
+                  return found;
+              }
+          }
+          if let Some(path) = xml_path(id) {
+              if let Some(bytes) = read(&path) {
+                  if let Some(events) = parse(&bytes) {
+                      if let Some(found) = from_doc(&events) {
+                          return found;
+                      }
+                  }
+              }
+          }
+          "level1".to_owned()
+      }
+
+      #[cfg(test)]
+      mod tests {
+          use super::*;
+          #[test]
+          fn rejects_garbage() {
+              assert!(parse(&[1, 2, 3]).is_none());
+          }
+      }
       __DH_RS_AXML__
       base64 -d <<'__DH_PY_XMLGLUE__' | xz -d > /tmp/xml_glue.py
       /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4DD2C11dABGIB2faCUayctrwkFrJcr703mCiBGQP4pOUwYY+8n1KOWHlHSqp0fCs5BtL
@@ -3766,156 +3256,72 @@ jobs:
    - name: View.setOnTouchListener(null) is allowed (fixes Tower Raiders onCreate abort in GameView.newStateBegin)
      run: |
       set -e
-      cat > /tmp/touchnull_fix.py <<'__DH_PY_TOUCHNULL__'
-      # View.setOnTouchListener(null) arrives as Int(0)/Null (Tower Raiders GameView.newStateBegin) and used to abort onCreate:
-      # "framework argument 1 is not an object while dispatching SurfaceView->setOnTouchListener". Treat it as "remove the listener".
-      import sys
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      old = """                let view = object_arg(args, 0)?;
-                      let listener = object_arg(args, 1)?;
-                      self.view_touch_listeners.insert(view, listener);
-                      return Ok(Value::Void);"""
-      new = """                let view = object_arg(args, 0)?;
-                      match args.get(1) {
-                          Some(Value::Object(listener)) => {
-                              let listener = *listener;
-                              self.view_touch_listeners.insert(view, listener);
-                          }
-                          _ => {
-                              self.view_touch_listeners.remove(&view); // DH_TOUCH_NULL: setOnTouchListener(null)
-                          }
-                      }
-                      return Ok(Value::Void);"""
-      if "DH_TOUCH_NULL" in s:
-          print("touch null already patched"); sys.exit(0)
-      if s.count(old) != 1:
-          sys.exit("anchor missing or ambiguous (%d): setOnTouchListener" % s.count(old))
-      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
-      print("touch null patched")
+      base64 -d <<'__DH_PY_TOUCHNULL__' | xz -d > /tmp/touchnull_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AUnAjldABGIB0fhnnbDRsy68hBLseuFAeupZqW7OWHkbZ5lRIt+TBl71yiW+nA+cqpA
+      8lSwxdUvftwQT5nos6kl9aLcSYRESKFfNCnI/ii6tZZXFzDGcrP5tNZvJCgDeHirSrAp0kjD2h+mbj1z5cmfNTqKthq9DulAQalE
+      clISByMVyICH4AV7PeaO1qfXvypW44M/3OHJRbM6N7Wypk6fNkqBXMcLUcxUjq+78KmpPK5NWjtAFVJzRxxKNpf3fdGZ4dfddBEf
+      DPBGHj4qga3KXvLUA+L9yYDgirEGtfRSnp9Z7aSeswPjGZ3FRYFx3rYNWMsyXhdiDoNPu8GqRv3cO5mllcNupUW8qomCuPVYney4
+      TIxGn1J1EobNLl/bOwd7e9denyLdGl8LTJUbow8yuaMedxjKyOfISzl+wsjDDoFn8dR6YzPPNwlOKBYS4scThbStnGvgxkpZMgY5
+      YP5eA1/tRbIbNtc0cIKoSHAWQv0xBaKVnNYJtZR3QOf6LsInTotcLV21V9kZ7igZiorAvbeSKETOOr09DRNP2NN6QUnagg/ux4xy
+      qvJXMGc2EwRk5qjSh6X/ZoQjhufSoH2kjJ3AKNQC7VoPAG5Wt1X3bwHAqtxZcoSS5ZAw2lUd0dehWRX7M9xVRFVv89yi0HIzu5Bc
+      6CKKQHoSrTH5CRedvwyl3A2PH73xWG70xE+ge4JXJ6kI265Re92fW89+nbT42n28t8ft6PmoPvmV24wP8jgGB2KpCRwR6GKOB4wc
+      AAAAAIPchvFKJ3g6AAHVBKgKAAC9S27xscRn+wIAAAAABFla
       __DH_PY_TOUCHNULL__
       python3 /tmp/touchnull_fix.py
 
    - name: invoke-virtual/range and invoke-interface/range dispatch on the receiver's class (fixes OnTower not implemented)
      run: |
       set -e
-      cat > /tmp/range_fix.py <<'__DH_PY_RANGE__'
-      # invoke-virtual/range (0x74) and invoke-interface/range (0x78) never did virtual dispatch: they always called the method the
-      # instruction referenced. Calls with more than 5 argument registers use the /range form (Tower Raiders Loader$TowerClassHandler.OnTower
-      # has 19 parameters), so the abstract base method was called and failed with "Ljava/lang/Object;->OnTower is not implemented".
-      import sys
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      old = """                    let args = (0..count)
-                              .map(|offset| get_register(&registers, first + offset, pc, opcode))
-                              .collect::<Result<Vec<_>, _>>()?;
-                          pending_result = self.call_method(method_index, args)?;
-                          pc += 3;"""
-      new = """                    let args = (0..count)
-                              .map(|offset| get_register(&registers, first + offset, pc, opcode))
-                              .collect::<Result<Vec<_>, _>>()?;
-                          // DH_RANGE_VIRTUAL: virtual/interface calls resolve against the receiver's class, like 0x6e/0x72
-                          let target = if opcode == 0x74 || opcode == 0x78 {
-                              args.first()
-                                  .and_then(|value| match value {
-                                      Value::Object(id) => Some(*id),
-                                      _ => None,
-                                  })
-                                  .and_then(|object| self.instance_method_index(object, method_index))
-                                  .unwrap_or(method_index)
-                          } else {
-                              method_index
-                          };
-                          pending_result = self.call_method(target, args)?;
-                          pc += 3;"""
-      if "DH_RANGE_VIRTUAL" in s:
-          print("range virtual already patched"); sys.exit(0)
-      if s.count(old) != 1:
-          sys.exit("anchor missing or ambiguous (%d): invoke range" % s.count(old))
-      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
-      print("range virtual patched")
+      base64 -d <<'__DH_PY_RANGE__' | xz -d > /tmp/range_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AfTAzldABGICaeaMmdsn1etOc09v5c7ilR1fq4EbLBrNp1+6LFJKveJFnjddBhXMp4v
+      u1wN1A23TavkOO8IGBDYPh09WJPjqnNAezd8Q3j3fTFmsy9XJcXJ28bVU8FQ7gafK92lipfhO1BGPx9M0FxBNosmpLrwT0jOghN6
+      GxzqV5KqbP0yG9kD0jlTPJYSHS3NvF+OTmlQIJ2wl01C8F0ROg+yPyzRskk6G9NKIegFecky4C+D/6UuAge+MO6p15ii1q5bEMO0
+      RxDv/sSoEDtPWyofDl/Uzfi7JuQCyHcznqc8O2zidtNlDqoqtqkjF7wZ7Rjw/jsSrCt25SRuS+1yWiNt/KKF4+8P2BeQzYkQUsU/
+      o/zbPC4uLruQ8bLgZu1XnxO5syJxtuNTI7UV1cUGLz23tL82TOmW0i+CJr4qaubFyKGPc7elzqNjffE1EB7l78l86DKTJAB1FSuO
+      G3EJYoP21D1cRdhaabbm7xgqQna0PSnLItdzsQwJ698GHVsOK1qKBgMVmu/sZW2TJeIcg/0z09E5cuGDu0KBgNR0ZwMVM1u2gNj2
+      i2w7fL+Nqsm+qHNZ935Y++OR2JBlt6T7Pj7dypS7hbQQB+Ln/kqH+fAnl3rk+hUKePiCb2jO7Py9akUwBVcyzsQ+a+f7VPdKiLOR
+      k2I1LiUtgkh0ZCkTQaF4qtfLwFwIIarOAZkFISLTs+Yloi0A6DbdW9MU2rPYSpzsb3K2HisyRxyJVx1UCte4pFu1ArVlcGaU8kLr
+      oXEVRKo3vNwEbPf8SLjo7XDNhZ33TmIEe8DKmFPJW8P3+uxtEURCMqzCRox3pydP8+xMUZwkbDSCXTc/6KmkuYfNTdiQ5LvhtUjM
+      iSkWRKWNuKdVPWM+TiEOsZgr1b9OosNQIew1kgkaIyS58zoCIcD36Tma23aspuPlIbzIcYZlEjW8h4LWeU8aJA6aE8SkLg9FHcRa
+      iDdDZIgICOhI3lxZxveA8oUBm4VJk7bMttqvBVvRlWjWGGmKfrSD9aU0FUwBhr0Jby50vnFTdyA52s2Zqw8p+KTc8Sv/KAYFqCA2
+      ywz2rfUjlrD8SyzXaa8Hug3Wesi5HaS/kXKDf+yOSQAAAAClGH+GRi1EoQAB1QbUDwAAEsWMrLHEZ/sCAAAAAARZWg==
       __DH_PY_RANGE__
       python3 /tmp/range_fix.py
 
    - name: String.compareToIgnoreCase (fixes Tower Raiders black screen - Loader.LoadLevelXML) + JDK-exact compareTo
      run: |
       set -e
-      cat > /tmp/cmpic_fix.py <<'__DH_PY_CMPIC__'
-      # java.lang.String.compareToIgnoreCase was missing -> Tower Raiders: "framework method Ljava/lang/String;->compareToIgnoreCase
-      # is not implemented" in Loader.LoadLevelXML (cmp with "startingResources"), TowerGame.onCreate died and the screen stayed black.
-      # Also compareTo returned only -1/0/1; Java returns the char difference / length difference, and game code can rely on it.
-      import sys
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      if "DH_COMPARE_IGNORE_CASE" in s:
-          print("compareToIgnoreCase already patched"); sys.exit(0)
-      old = """                "compareTo" => {
-                          let left = value_of(args.first());
-                          let right = value_of(args.get(1));
-                          return Ok(Value::Int(match left.cmp(&right) {
-                              std::cmp::Ordering::Less => -1,
-                              std::cmp::Ordering::Equal => 0,
-                              std::cmp::Ordering::Greater => 1,
-                          }));
-                      }
-      """
-      new = """                "compareTo" | "compareToIgnoreCase" => {
-                          // DH_COMPARE_IGNORE_CASE: JDK semantics (UTF-16 unit difference, else length difference)
-                          let mut left = value_of(args.first());
-                          let mut right = value_of(args.get(1));
-                          if method_name == "compareToIgnoreCase" {
-                              left = left.to_uppercase().to_lowercase();
-                              right = right.to_uppercase().to_lowercase();
-                          }
-                          let left_units: Vec<u16> = left.encode_utf16().collect();
-                          let right_units: Vec<u16> = right.encode_utf16().collect();
-                          let common = left_units.len().min(right_units.len());
-                          for index in 0..common {
-                              if left_units[index] != right_units[index] {
-                                  return Ok(Value::Int(
-                                      i32::from(left_units[index]) - i32::from(right_units[index]),
-                                  ));
-                              }
-                          }
-                          return Ok(Value::Int(left_units.len() as i32 - right_units.len() as i32));
-                      }
-      """
-      if s.count(old) != 1:
-          sys.exit("anchor missing or ambiguous (%d): String.compareTo" % s.count(old))
-      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
-      print("compareToIgnoreCase patched")
+      base64 -d <<'__DH_PY_CMPIC__' | xz -d > /tmp/cmpic_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AlJA3JdABGICcbCZhvQYzt6rfihBttHEuTHU4BiamNUXa1fm/Ew9Ih03GWQzsEmO3AV
+      x8jyVosWeu9Kv7MgVcK3bO/pVOjWTiwpEgKZUjJ+pLJKvXC05zEGoYc8WdXiCUJ0c5LklgHhxkDbU1ovWnFBbFLMkSeP3uIdeLe9
+      QNcsx7sTEi/cR97QOtXvYljiAFK+jC7FOGtNqNBRrs5hLAgVa9qAJeImwCPt97pWQNWqhE3gJwrL7nASghGVkrOR6Z6oZmteA40+
+      vIysuPSsl8fiJfiP2hj3qeQTdEbgz+PF5ccLgbjhbNwbNe5zkrNRlCN7yYeT+55MPOTnCgQMTfR8BW6RKAj9IQRbtatW8FHar1vZ
+      gAHBVyebwi1n5qr9zoHjv4swTUjtePRtHZzizi2UTFXZJJbiB2AGZ36H58N3AoXxmg9o703vNBFbAN6ckFbbTzQMxsdWvW1SwR7S
+      ij7ByT22cDnj+9eRSqOH+IXvgkwNCuLbeZmhQ00MQtYT/x1UE0XOHsFCQpFeujY8qPjm4hW1wr1Z2Svc/t3rJHOioCZz4GAsm83F
+      GSl2at6bJQ+dXyPp7Bb+ttlTa6a7j4PsygsbW4ZnA6lk81GfGPXdZ1xaDOyBsTmKfcaWagKmzWKnc08koA6SFhQhMXEy8c5QSJc3
+      TYzKGax7PAAA1g3z9C49Nm0CRRh7ftq/Qa1NKHFVvPnOPIZqS8LrYvkiahf9KNa3nnvQgmOmlL2jpQEMtP/VMNb2rQHTgsoopdpV
+      wwjukKKUpoNsEt/Oal8fuTEpUhPKgbairr2hLalKPOVAdcs7Zlsl+68cqKntwOqISrG6vDfB34ky8caJkz6dG0aZpJ8545OCcSJ1
+      jBCHz6aS+KkbGP/r94o6FuO6qO2WhHmeONzvSgHoUrgjE96XTOch5FSN5JWq9k8ywdbF5w6pCBM16RPgX1J7ZwA9QuZSpfdne3Rr
+      6WMnThuJAMyx9DwKGRZRqEjgH5eDNVxy59M64WAvPHFFU/sa57PLvUZPm8OvpShlYYJxwUQ8LjZju1vmikr3y0uLTBH9h7+cqH7q
+      +iMnKd08cy7p4bPC/9MOntaCLSE2tKD3m/TCcI3jEO+P/thC+BTQUOBzDLmg5gRlXnaDpu4ZXMIMUyx5s7WSc9qeH5stlJOD4oLT
+      v/WhSHlxMw3ISCTvtgAAAKonPllBkE/1AAGOB8oSAAAZBJ1TscRn+wIAAAAABFla
       __DH_PY_CMPIC__
       python3 /tmp/cmpic_fix.py
 
    - name: XmlResourceParser.getAttributeValue(null, name) must look up by name (fixes Float.parseFloat("0,0,70,23") in Tower Raiders LoadLayoutXML)
      run: |
       set -e
-      cat > /tmp/xmlattr_fix.py <<'__DH_PY_XMLARGC__'
-      # XmlResourceParser.getAttributeValue(null, "Margin") returned the FIRST attribute: a null namespace arrives as Int(0), so
-      # `matches!(args.get(1), Some(Value::Int(_)))` took the (namespace, name) call for an (index) call.
-      # Tower Raiders (Silverlight-style XAML layouts, hud.xml) then did Float.parseFloat("0,0,70,23") -> NumberFormatException.
-      # Decide by argument count instead: index forms are (i) / (i, default) / (i, list, default); name forms have 2 more args.
-      import sys
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      if "DH_XML_ATTR_ARGC" in s:
-          print("xml attr argc already patched"); sys.exit(0)
-      old = "let by_index = matches!(args.get(1), Some(Value::Int(_)));"
-      new = """// DH_XML_ATTR_ARGC
-                          let index_len = match other {
-                              "getAttributeIntValue"
-                              | "getAttributeFloatValue"
-                              | "getAttributeBooleanValue"
-                              | "getAttributeResourceValue"
-                              | "getAttributeUnsignedIntValue" => 3,
-                              "getAttributeListValue" => 4,
-                              _ => 2,
-                          };
-                          let by_index = args.len() == index_len;"""
-      if s.count(old) != 1:
-          sys.exit("anchor missing or ambiguous (%d): by_index" % s.count(old))
-      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
-      print("xml attr argc patched")
+      base64 -d <<'__DH_PY_XMLARGC__' | xz -d > /tmp/xmlattr_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AVtAqVdABGIB4gRx39vCsxqpxE4IWR6L+d3LzROnKgqvt63sLArk4ZJU/t5sB5pjQrH
+      iLkyuACX/xVebTGN65ZwqBEhush/x2EhZsj76CkdkMltbpTYR3y0WWSSP5Z0NDAZj1huELAVu5D0M1iS4GKEXFfA5S1PY8IU2CAX
+      I+BcMKSZZTggq1l2+FQ60rgfVMwRfnUo7ZaxwwXxwzwti4JHunTtbd/7mZnlmVd540PJQBO+P77UFUDjn53AXXjCBK0/CcflomYK
+      e3iFS/gXQMF229TbWzZptKqx44MPxeahhY5j9ATZPZj/N9KlYEXSHM9WOHHNiRI1nuT2CBqnnqFPOW6+PFrH7fY/dTwSpiuvZV6F
+      SD7eqzKzYBqupSw+r+vRhz9xIfg1B6w9IuOMUYZTe9q7HykP2Yxi19aIWueXZdP7YE7+71ETAwqzQjHVIFLDB9Idcji08WBdrnrY
+      3+zDmax30OF+boMQoutqU8o9Gnrw/DQekkVEg9YHw1QF+NbiraoABEjrskYgBxIRIjpqx2KAH2kC0FugJT6I/KkZi3CBZvejsx4d
+      qNe6EY6pnRIabnUx8YUA++wrIGT7CpcyRE2bo2e4RlfqP5jzKkgL1qd4p2exolwl/EVvxw2hEqDNzAsmv19aASAsaNi9VlJQ9UWf
+      69vy3NJ2TwGacejH/dNyaZ+ZbJM2oefkYug7UxqfgreetgxWI5Ep90FoOmGaQdseg1jF6DnmVz5Z2YjumgmCyI+R8Lc51rGB/2cW
+      XG6pSh0Z/f18hTtYBGkb9HX8tcN3+P5KFAXTD1WJ8OBA6u0x497Y7sZWg1sgAVTFn2EVwK2XurNfm/V9YCsqLvYQ7x6OCcz/30y8
+      fKA5xzaMIZIsWiKeBip0LMD88SB6HwFNhWzG5ZPRIwUbAAAAALyz65rMbuSWAAHBBe4KAABhJTbqscRn+wIAAAAABFla
       __DH_PY_XMLARGC__
       python3 /tmp/xmlattr_fix.py
 
@@ -3959,48 +3365,20 @@ jobs:
    - name: Collection.toArray(T[]) fills the passed array (fixes Tower Raiders black screen - Tickable.TickAll Tick on null)
      run: |
       set -e
-      cat > /tmp/toarray_fix.py <<'__DH_PY_TOARRAY__'
-      # Tickable.TickAll does: Tickable[] a = new Tickable[list.size()]; list.toArray(a); for (...) a[i].TickAll(dt);
-      # The return value is ignored, so the passed array MUST be filled in place. List.toArray was not implemented
-      # (returned void) -> array stayed all-null -> "Object->Tick is not implemented" with a Null receiver.
-      import sys
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      if "DH_TOARRAY" in s:
-          print("toArray already patched"); sys.exit(0)
-      anchor = "            // DH_QUEUE_STACK: Stack works at the end of the list, Queue/Deque at the front.\n"
-      if s.count(anchor) != 1:
-          sys.exit("anchor missing or ambiguous (%d): DH_QUEUE_STACK" % s.count(anchor))
-      new = """            if method_name == "toArray" {
-                      // DH_TOARRAY
-                      let items = match self.heap_object(receiver) {
-                          Some(HeapObject::Collection(values)) => values.clone(),
-                          _ => Vec::new(),
-                      };
-                      let mut component = "Ljava/lang/Object;".to_owned();
-                      if let Some(Value::Object(target)) = args.get(1) {
-                          if let Some(HeapObject::Array { component: c, values }) = self.heap.get_mut(*target as usize) {
-                              component = c.clone();
-                              if values.len() > items.len() && values.iter().all(|v| *v == Value::Null) {
-                                  values.truncate(items.len());
-                              }
-                              if values.len() >= items.len() {
-                                  for (slot, item) in items.iter().enumerate() {
-                                      values[slot] = item.clone();
-                                  }
-                                  if values.len() > items.len() {
-                                      values[items.len()] = Value::Null;
-                                  }
-                                  return Ok(Value::Object(*target));
-                              }
-                          }
-                      }
-                      return Ok(Value::Object(self.alloc(HeapObject::Array { component, values: items })));
-                  }
-      """
-      s = s.replace(anchor, new + anchor, 1)
-      open(p, "w", encoding="utf-8").write(s)
-      print("toArray patched")
+      base64 -d <<'__DH_PY_TOARRAY__' | xz -d > /tmp/toarray_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Ah0A3BdABGIBwfxjcRhklkW3ejAub/3hN6X3CaYhAOoCEzoLlkMTnicUI6kqL7sKImc
+      I5U/sr8lDXfgjWjXc6is6Y81ZT5GEIUqrV7h5j2X7ClFk4isGeE0q55OnyNR7NOmzy5pEqLDSzScny/sJTSdVcxWNZkrMuU3q0HF
+      SK/+Y+ROTSaEwRUmYmOG0c7wzFL5Ph9BUr/ewpuki+MAy041NX45N7E6SIftsUjXsXFwkilCuFjNC+EGG1TEAdb9wQzoZwzCqNAt
+      5in/y7fWCRTNDvztGIEUruNt4aOgUjNgm9879SspKZF1wbEe/MxOco+kd7sr+xNkE6w4Qqf/iE66YQDdsQ6QDW1nxMX6Wy/TKA8i
+      3pEZVfwFm6Do8XcMYUEVKMZ0NzU+cI+TKHB886Z5NWQymcbySOdDVDlbkduvFrT237gwcZRiP+ReV4UukumQ2N/8edqsHwMm/Kam
+      DUdWZ7USPrl3fVrEzcgLX/gUB5BqUkChIrPUUT/Ktk7Tvv2rZmOBIYRufXkPeMENKN7+eyAGEjPr0Th8ABkiiBx1FQWFzqleH2CX
+      Eod974VS5X/GQRXOeQgtZNeWPn6DMt7FMyTw38uMWL+Vx+OfOgWw2APOUop5QRjS3kVHI8whAhv0C0/ha9KT/pDsqM5v/k3TyeRc
+      el3AzeQifI8uEZ5uhkgFByQ/EwDJrzT/Y9kAJPHfEj4bG8dChCanS+GJVQqDMYnzb1pwcedLFIkyBhjfnzpRtw5Uuy4iXzczdbTj
+      +j9DmW4xLdSHK4TJs2LQahPNVsWnX1T3WgCWPRb9MSKHcgyn5vZkvl4PJK2nbTlQN3rr/x9eLfSb2KgqjQ+HWdO3XDhC8cBuJyEm
+      QSSLPFPyqGhe4pkUZsvTllUdE7A0vn/BTsS0xhaWCXFaUsdB80cans0AjPd6nGQ6Z6dKuvESPP9GJKzpAdw8OVX4dr8Q8UTdw2SL
+      x9rNnAc413R9mNJJCuw92ORzWNE0n3FgSXLje28lZitGwibz12V7+QIpGnQ/C3xHVJCoGPHhMZcZaJj2ylt0aETHbb4C3bk3gY6W
+      XTFu0T0RwMqjt4KJvKVxChKBkMjTlk8h9/PTXindsq+JsJjj64m32jS7rCqeJ71KKNp4DPkuq+bXuv0uIGeA3WI+o+luX2p2TUcp
+      uZgIuDt5CiJKgiQA5299jV+EObAAAYwH9RAAAIuZmbWxxGf7AgAAAAAEWVo=
       __DH_PY_TOARRAY__
       python3 /tmp/toarray_fix.py
 
@@ -4050,36 +3428,18 @@ jobs:
    - name: getIdentifier tolerant lookup + ID-MISSING log (Tower Raiders resource ids resolved to 0)
      run: |
       set -e
-      cat > /tmp/ident_fix.py <<'__DH_PY_IDENT__'
-      # Resources.getIdentifier returned 0 silently. Make the lookup tolerant (path / extension / case) and log every miss
-      # so donuthle.log shows exactly which resource the game asks for (ID-MISSING lines).
-      import sys
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      if "DH_IDENT_LOG" in s:
-          print("ident already patched"); sys.exit(0)
-      old = "                    Ok(Value::Int(crate::axml_pull::identifier(&name, &type_name) as i32))\n"
-      if s.count(old) != 1:
-          sys.exit("anchor missing or ambiguous (%d): getIdentifier" % s.count(old))
-      new = """                    // DH_IDENT_LOG
-                          let mut id = crate::axml_pull::identifier(&name, &type_name);
-                          if id == 0 {
-                              let base = name.rsplit('/').next().unwrap_or(&name).to_owned();
-                              let stem = base.rsplit_once('.').map(|(a, _)| a.to_owned()).unwrap_or(base);
-                              for candidate in [stem.clone(), stem.to_ascii_lowercase()] {
-                                  id = crate::axml_pull::identifier(&candidate, &type_name);
-                                  if id != 0 {
-                                      break;
-                                  }
-                              }
-                          }
-                          if id == 0 {
-                              dh_log_limited("ID-MISSING", 80, format!("getIdentifier(name={:?}, type={:?}) -> 0", name, type_name));
-                          }
-                          Ok(Value::Int(id as i32))
-      """
-      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
-      print("ident patched")
+      base64 -d <<'__DH_PY_IDENT__' | xz -d > /tmp/ident_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AX/ArxdABGIBsfCIbKuAMNfaqp6uS3twm3/Ub1Gz9wY73IoH9hOChsH/k0Kih8PrJTt
+      QUZ7LVsbayRJlZkM+Fl6MmZabSTx42pSVdH3VLHqIYbiBjtrBAzfecWYlATBfBSnFkSZiL5fFpiu0mX+ixolu/LcTNmBm21Sht6V
+      CxgOdcZ3hst4SuvyYp/HmC0+waYnHYUIbGoV9qgP8/jItvlsTKtnHI2ygCXg846lfPyOIGzztRczUEkZcP8apFXBS8aC9YJiNAr8
+      xY0mRHIPw/pP8PgAo2HCwPTyuBlidqsmc5a8B7IkUyRHNwfLo8roKQmL8vinN3s17WmnqOX6xL6a+P3LM+dOs8BAqDQVM5bb+8zc
+      NoY+0O+DycP7fCXJfpS0ovP6mDnxik7SV/0/z+xEY0uINAKDvhlu+LwcHfPVkjGUx4msL0YX2f64A6b3xmFhHqeHpanAmIdkjDCv
+      Th8uAV/iIaQgUbPXa7P9iA1/HEFTKXHkcOHlKMAh8qoC7czfmRyClF4f/ums0vGJXGbGzcE3mCzLtxEuQtCJVBXX8Z55M+4+KcPd
+      dOt4gY4OukSgvPmKCn1XtDm5OMr8aZOp/oCoHedsJZw9QZ6sdUYygES0aLihcKjQ4KWXeBsxc2z7jiV+OLU4bOWj/rApxiS3eMnA
+      QxxBfGktl68EQaLam7O2eG5WrNodBHvwOe4rmG6duQP5fr/ivHtyPlHb74Y9b8ilJxn/LMCcrx20Ym4h28hBkijyjNZjkxCLgfuo
+      feC3NcQSJNgxTBWoxBuOtezRuxLZdkOW3cT+4Kq3oZM7gMjOKDtwKygb8vmOS6fdB14jzAt70gZUL090dk8WEjgcf0BPai/79+yH
+      PE3xOYeAPcmhvZIPRbJgzW41vwdPuwLJ4QfF9KOR9SN+qKAAaR22pUC8fA8UJgsjmF8o1pP4fjQAYtEQC+5vxKAAAdgFgAwAALCK
+      mxGxxGf7AgAAAAAEWVo=
       __DH_PY_IDENT__
       python3 /tmp/ident_fix.py
 
@@ -4240,33 +3600,16 @@ jobs:
    - name: AudioManager shim (Tower Raiders SoundManager.playSound called getStreamVolume -> Dalvik VM error -> black screen right after the first tower fired)
      run: |
       set -e
-      cat > /tmp/audiomgr_fix.py <<'__DH_PY_AUDIOMGR__'
-      import sys
-      p = 'src/vm.rs'
-      s = open(p, encoding='utf-8').read()
-      if 'AudioManager no-audio shim' in s:
-          print('AudioManager already patched'); sys.exit(0)
-      a = '        if class_name == "Landroid/media/SoundPool;" {\n'
-      lines = [
-          '        if class_name == "Landroid/media/AudioManager;" {',
-          '            // AudioManager no-audio shim: fixed volumes, no focus handling, everything else is a no-op',
-          '            return match method_name {',
-          '                "getStreamVolume" => Ok(Value::Int(7)),',
-          '                "getStreamMaxVolume" => Ok(Value::Int(15)),',
-          '                "getRingerMode" => Ok(Value::Int(2)),',
-          '                "getMode" => Ok(Value::Int(0)),',
-          '                "isMusicActive" | "isSpeakerphoneOn" | "isBluetoothA2dpOn" | "isWiredHeadsetOn" | "isMicrophoneMute" => Ok(Value::Int(0)),',
-          '                "requestAudioFocus" | "abandonAudioFocus" => Ok(Value::Int(1)),',
-          '                _ => Ok(Value::Void),',
-          '            };',
-          '        }',
-      ]
-      b = '\n'.join(lines) + '\n'
-      if s.count(a) != 1:
-          sys.exit('anchor missing or ambiguous (%d): SoundPool handler' % s.count(a))
-      s = s.replace(a, b + a, 1)
-      open(p, 'w', encoding='utf-8').write(s)
-      print('patched AudioManager shim')
+      base64 -d <<'__DH_PY_AUDIOMGR__' | xz -d > /tmp/audiomgr_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ATfAjddADSbSme4Ujxz98E0CgCeUVRsz3l+Ta6rHs/paPq3QB/qgK8vAiPg6gTc1kfq
+      XCiJCGyI+2IIKbd77RhqfDsiVhVYu+botzg3P5cjYV/GtTtzo5/9F3HkRCCbyfFiYIy+DsBHAXQReok+u1qdwrpL1L1ef5ulG6Iu
+      Yrl0xZ7hsOIDrkCHUgepk5oS0f8P7ZOWrzAI5XdCLSVSIlohh8uMZJue2GSp5TcmvWtPNyDWsLhLIxGPlRloBpRr0BJ8g2tMJwug
+      +gKfmcK/AhOu7+8cWSnthi8RPwrXShWFblHsTc0rFEmSOkanXjZ3CmicXRRIGBwSMbBaZe0+WzS46LZPLXJGJWv7Sq6YWdVkKFfa
+      SQv26Z0/oXYVFscbv25xYBI6R2Am2BIBEB/hbQh5hI6VDmIbxlDe1yoM2KC1WbsLUtCoT3nqr+oYipglJATR+RYzzLEKzPmEon2N
+      ZNp1pEl1dHUCTeLAva6uGLkXNFqcXjZG3uoH5RFtRkba34S4Gbg7yv/UyKZYgHWXr/s/ZeV9pm5C2/Dsu+9n1eYkK/RorFPokrOM
+      XXO/4vq8JOOZpLJVS9tuk20EN9NIuyn1+h3R1FB5n0fV9YMdj8rA46FC0qgJGnng6V2oAk0CEv2AVPjTPWUnR9Arkt9VSN0ZC3a1
+      jWoox4LsqDV7BucGZxskBR92foEce8f6uYJ5DY0YCvGQNXWGEWLxHsYpOhPEXz6kPKFO+PVhTphQ/gGim6IdX+VwqZnKUFUzAAAA
+      ci0F+cJZx/wAAdME4AkAACtm0XuxxGf7AgAAAAAEWVo=
       __DH_PY_AUDIOMGR__
       python3 /tmp/audiomgr_fix.py
 
@@ -4613,43 +3956,18 @@ jobs:
    - name: Integer/Long/Float.valueOf(String) parses the text (Magma GameApplication.onCreate)
      run: |
       set -e
-      cat > /tmp/valueof_fix.py <<'__DH_PY_VALUEOF__'
-      import sys
-      p = "src/vm.rs"
-      s = open(p, encoding="utf-8").read()
-      if "DH_VALUEOF_STRING" in s:
-          sys.exit(0)
-      old = """                "valueOf" => {
-                          let value = args.first().cloned().unwrap_or(Value::Int(0));
-                          return Ok(Value::Object(self.alloc(HeapObject::Boxed(value))));
-      """
-      new = """                "valueOf" => {
-                          let mut value = args.first().cloned().unwrap_or(Value::Int(0));
-                          // DH_VALUEOF_STRING: Integer.valueOf("10") must parse, not box the text.
-                          let text = match &value {
-                              Value::String(text) => Some(text.clone()),
-                              Value::Object(id) => match self.heap_object(*id) {
-                                  Some(HeapObject::String(text)) => Some(text.clone()),
-                                  _ => None,
-                              },
-                              _ => None,
-                          };
-                          if let Some(text) = text {
-                              let parsed = match &class_name[..] {
-                                  "Ljava/lang/Integer;" => text.parse::<i32>().ok().map(Value::Int),
-                                  "Ljava/lang/Long;" => text.parse::<i64>().ok().map(Value::Long),
-                                  "Ljava/lang/Float;" => text.trim().parse::<f32>().ok().map(Value::Float),
-                                  "Ljava/lang/Double;" => text.trim().parse::<f64>().ok().map(Value::Double),
-                                  _ => Some(Value::Int(text.eq_ignore_ascii_case("true") as i32)),
-                              };
-                              value = parsed.ok_or_else(|| self.error(0, 0, format!("NumberFormatException: {text:?}")))?;
-                          }
-                          return Ok(Value::Object(self.alloc(HeapObject::Boxed(value))));
-      """
-      if s.count(old) != 1:
-          sys.exit("valueOf: anchor missing")
-      open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
-      print("valueOf patched")
+      base64 -d <<'__DH_PY_VALUEOF__' | xz -d > /tmp/valueof_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AeFAq1dADSbSme4Ujxz98E0CgCeUVRsarJ2mhEjc3gwqO7Uc8ZEPJr0NXTBTWkxwAMR
+      Q1n1HcS4z/zM6w8hTYFaQFvgqi6V2UUy54Ktz02TyPk5DHkHEOcqI85HlVXfLA3U25P/EfCMd+TzDIECPEIWjx9PoNRC2BdNOHFi
+      Zft9WsuYxYk6krvlOFz9TU3DxqvPZFG3aCD6gwmrNijBBzRGrfcL6MKaunNOgI4I0DUWV3WdpDLpEESvgBiR0DfkOF2wABdl32cF
+      iQQaoLlgMpeZXf9Mh5/VRQNgosAO7sYvJwzxXwv4wz+c4ilS1STynuDCUIMtK29XUFjJBQ/GUUP+4v54rxrtrQpZ6IxQu6wrZPgE
+      p/2oTY11Q3x8wuFSjFpvfjvWdxTsb5WMoMJvkdhrpUvYMzl88RN/LVuRoSHhbPX0+NcrNV7Gydc7tymomM8e2fOw3gsj3dyICHlW
+      BSucVYcVmKZCewwA66oxh8fdEMP0pfiWahMjgRQPbKRsJGJOnAf3T2grdY1vVwNPGFOMjLeb5LPYYAz+J+YK++H+kz6lmnN59Se3
+      jTg6AU9d4C6nKKV6A75GWqcr4B3eDuy4akfIclCpNC68QBCUbtDb+FuUIGkIEHSq0mQuXm1yyVHsKHyi+yOZvYZzfxbpUrOU0Mfy
+      7B25wSxdBYKcsflTyLmov1vnvWj8rU60AAST8Kyr/NVXtLgtcfGQIlXZHZpddV1Z81bfCWY7dQBA2noYnArcH3Ntk3al4u5Qy6H9
+      ijTLi87OW37g+NFFBbojAFeAKtAgs1oUb6dp5fVaLJA6wH9cGO3vn5d8KC7tIbH+clbPOwc19Q96xpKhkMCuDdgGz7/jZfaJt2Lg
+      p8kpkCwLHMRgWVqx5UqUGotxEEPqXvP6wjGfwE+C23eHqT63Jvab+4wAAAAAaTSHekWMtY8AAckFhg8AAAu6PP6xxGf7AgAAAAAE
+      WVo=
       __DH_PY_VALUEOF__
       python3 /tmp/valueof_fix.py
 
@@ -4702,74 +4020,34 @@ jobs:
    - name: Binder stubs and display size before Magma onCreate
      run: |
       set -e
-      cat > /tmp/binder_fix.py <<'__DH_PY_BINDER__'
-      import sys
-      v = "src/vm.rs"
-      s = open(v, encoding="utf-8").read()
-      if "DH_BINDER_SIZE" not in s:
-          old = "        // DH_ATOMIC_ENUM:"
-          new = """        // DH_BINDER_SIZE: ad SDK creates local Binder stubs; Display.getSize/getRealSize fill a Point.
-              if class_name == "Landroid/os/Binder;" && matches!(method_name, "<init>" | "attachInterface") {
-                  return Ok(Value::Void);
-              }
-              if class_name == "Landroid/view/Display;" && matches!(method_name, "getSize" | "getRealSize") {
-                  if let Some(Value::Object(point)) = args.get(1) {
-                      let (w, h) = (self.framework.surface_size.0.max(1), self.framework.surface_size.1.max(1));
-                      self.set_object_field(*point, "x", Value::Int(w));
-                      self.set_object_field(*point, "y", Value::Int(h));
-                  }
-                  return Ok(Value::Void);
-              }
-      """
-          if s.count(old) != 1:
-              sys.exit("binder: anchor missing")
-          open(v, "w", encoding="utf-8").write(s.replace(old, new + old, 1))
-      r = "src/runtime.rs"
-      s = open(r, encoding="utf-8").read()
-      size = """    let width = vm.framework.gles.framebuffer().width().max(1) as i32;
-          let height = vm.framework.gles.framebuffer().height().max(1) as i32;
-          vm.framework.surface_size = (width, height);
-      """
-      start = s.index("fn boot_magma_game(")
-      head, body = s[:start], s[start:]
-      mark = "    // The manifest's Application"
-      if size not in body or mark not in body:
-          sys.exit("surface size: anchor missing")
-      # the engine reads the display size inside onCreate, so set it first
-      body = body.replace(size, "", 1).replace(mark, size + mark, 1)
-      open(r, "w", encoding="utf-8").write(head + body)
-      print("binder + display size patched")
+      base64 -d <<'__DH_PY_BINDER__' | xz -d > /tmp/binder_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AaiAxxdADSbSme4Ujxz98E0CgPqoVRsarJ2mhEjc3gwqO7UcxgtE7tVN0EPGXCosBFD
+      3Jah4Aiec4w7gWP+E5RFhNqnEJimRejxL5ciMJ/jwhGkJYtJ/qLDluTHUK7gijks6wc9ifqhpcDEoBfn8UbvxkLPNjgui2oGxMjs
+      4muZ+uMIVLnr7dC8rRjTM9ry8JixjjgOO74fGGMeEmQeNhz/AFV+TS6jVGAlscF2rhAnpES6qUPdpbg42KExSXJR9wrz4eoSmqAE
+      Hug259jcr0mrnMJqdU8PBpkauCGohdiO2w4dlyLkvDgf0+/4uU1ZoxQhTqT1YAGcG4ex5wTKavvX3xUUITIyqQuhvrVBhEIev+2b
+      3wOwtVLl/D0QM44asrgKTnl856M+r7mzD2rB0ALim3ECknT6w978oW58ume9yMDDabr0vrkB9t7mSkHV7o++490sPYPZsXWZv+40
+      TSMuA6N8a3IwW19PojO0BzUUlUEkCZQ3ned1+OquzX7mEqkJUqBNjNk9gZ3Jjsg0uvAsLkkZeNb9NRR9OdNBArbrwYb//GDZQKGi
+      Q7R0e9cgTjVIIfZyaiKhTWfBqrctiArbuFaQ/bifm2jrlS9cKb5+rb3d7n/iDEPDX8q12/+SZVL9o0iDq9r+bDumsv2q0Y7Ek3un
+      lS6q+6ZmSoEdC9SR9idZbvxl52S2IgKrIv8GqPLDKWBKXPOXLan+U697rNe9LP0d4svaWFdDg+geeCvxfMvhwuJ9T0ZWjQrxy1U5
+      J2gC3s++fIfrcUpNbHnzlp4QAMaVB3ApbBvCf2bKkIo9GCiKDg4rfNpCKv5UUpn8fHShYKFxJAAcB4jC+blmmi5cTBk4Q5Aj47fj
+      RTk6s9EvbyERdSOlQLW9zmLnvXsxCx6rStE1cM7y7xIjKcgiuuQBDmoTx8wdwvbzmKWBzScgxnX4qfHMPovqCg876JqBKRU2kZ5D
+      iPVbNtgRYpLeElULkTL0sug226uwR7ydzcJtnJ0oY9weEL0shS1kaZBHlhx9D8HPwuWAvfU5/0GWY2Q/5iU55eMbg5JB4sL0HotZ
+      0AAA54C+/xEWz5kAAbgGow0AAN2Viu2xxGf7AgAAAAAEWVo=
       __DH_PY_BINDER__
       python3 /tmp/binder_fix.py
 
    - name: AssetManager.openFd for SoundPool (Magma GamePak)
      run: |
       set -e
-      cat > /tmp/openfd_fix.py <<'__DH_PY_OPENFD__'
-      import sys
-      v = "src/vm.rs"
-      s = open(v, encoding="utf-8").read()
-      if "DH_OPENFD" in s:
-          sys.exit(0)
-      old = "        // DH_ATOMIC_ENUM:"
-      new = """        // DH_OPENFD: Magma GamePak.getSound feeds an AssetFileDescriptor to SoundPool.load (silent shim).
-              if class_name == "Landroid/content/res/AssetManager;" && method_name == "openFd" {
-                  return Ok(Value::Object(self.alloc_instance("Landroid/content/res/AssetFileDescriptor;")));
-              }
-              if class_name == "Landroid/content/res/AssetFileDescriptor;" {
-                  match method_name {
-                      "getFileDescriptor" => return Ok(Value::Object(self.alloc_instance("Ljava/io/FileDescriptor;"))),
-                      "getStartOffset" => return Ok(Value::Long(0)),
-                      "getLength" | "getDeclaredLength" => return Ok(Value::Long(-1)),
-                      "close" => return Ok(Value::Void),
-                      _ => {}
-                  }
-              }
-      """
-      if s.count(old) != 1:
-          sys.exit("openFd: anchor missing")
-      open(v, "w", encoding="utf-8").write(s.replace(old, new + old, 1))
-      print("openFd patched")
+      base64 -d <<'__DH_PY_OPENFD__' | xz -d > /tmp/openfd_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AQwAfhdADSbSme4Ujxz98E0CgPqoVRsarJ2mhEjc3gwqO7UcxgtE7tVN0EPGXCosBFD
+      3Jah4Aiec4w7gWP+E5RFhNqnEJimRejxL5cmPdz2l9/SvUby1mgY7zaqzIiBu2m9XmEt0pLGs61DUkqVSKwyPCW5AeqlMl3GoXPv
+      P+s1s4Q2e+kAFgnHQz4wdav/4AxWuHfaX/fkPmVTGEsEUBoXlV2NyYVvH9tRWAPX8xjfKalPg64oAB0//R6wdx529Vs1+oHCL9lt
+      UCgqR7zoyxylRX6lYT7eVG3Id45PFEglliuMtEvNNRJWXO2UK6DpdDOJeUWATHNnedFe9AfiNDixeelQlcbKXW+JtLGwypuOK6Z9
+      zsWRzg8046hVeAXbDAiqxODXfDSJApSU0pwQvpftpCvRtIO8V1JAsnCuWGRr8NvYp0QNsESE637exmlpoCo/LGSn27mriYkuqpXw
+      SsAT0mU29/EMc8i9wglQF7e77YwyY02cVd06vRTYPWe9Fgt2HaoIfLCCbGTSs/J2hWOaDPRjKyxmF3mZ0lMAzICs+T8c23rmTA2a
+      V0irYC/u99tzdAevxBao7zsHeyTwZXewYARbDaJWxXFzoxdfiKuqQH2u+gmb8VtnYQtLk6YCC/0EmI6aIQXlfM+gw9oQxYThu6qe
+      Kfu1dKQaVw6BSwBEvu9jHfw5BwABlASxCAAAD17/G7HEZ/sCAAAAAARZWg==
       __DH_PY_OPENFD__
       python3 /tmp/openfd_fix.py
 
@@ -4812,91 +4090,38 @@ jobs:
    - name: TextUtils.split, UUID, LinkedBlockingQueue (Magma home screen)
      run: |
       set -e
-      cat > /tmp/split_fix.py <<'__DH_PY_SPLIT__'
-      import sys
-      v = "src/vm.rs"
-      s = open(v, encoding="utf-8").read()
-      if "DH_SPLIT_UUID" in s:
-          sys.exit(0)
-      old = "        // DH_ATOMIC_ENUM:"
-      new = """        // DH_SPLIT_UUID: Magma Label.setText splits lines; news/analytics threads need UUID and a queue.
-              if class_name == "Landroid/text/TextUtils;" && method_name == "split" {
-                  let text = self.string_arg(args, 0).unwrap_or_default();
-                  // literal delimiters only; "\\\\n" is the escaped regex form of a newline
-                  let raw = self.string_arg(args, 1).unwrap_or_default();
-                  let delim = match raw.as_str() {
-                      "\\\\n" => "\\n".to_string(),
-                      other => other.trim_start_matches('\\\\').to_string(),
-                  };
-                  let parts: Vec<String> = if text.is_empty() {
-                      Vec::new()
-                  } else if delim.is_empty() {
-                      vec![text]
-                  } else {
-                      text.split(delim.as_str()).map(str::to_owned).collect()
-                  };
-                  let mut values = Vec::with_capacity(parts.len());
-                  for part in parts {
-                      values.push(Value::Object(self.alloc_string(part)));
-                  }
-                  return Ok(Value::Object(self.alloc(HeapObject::Array {
-                      component: "Ljava/lang/String;".to_owned(),
-                      values,
-                  })));
-              }
-              if class_name == "Ljava/util/UUID;" {
-                  if method_name == "randomUUID" {
-                      return Ok(Value::Object(self.alloc_instance("Ljava/util/UUID;")));
-                  }
-                  if method_name == "toString" {
-                      return Ok(Value::Object(self.alloc_string("00000000-0000-4000-8000-000000000001")));
-                  }
-              }
-              if class_name == "Ljava/util/concurrent/LinkedBlockingQueue;" && method_name == "<init>" {
-                  return Ok(Value::Void);
-              }
-      """
-      if s.count(old) != 1:
-          sys.exit("split: anchor missing")
-      open(v, "w", encoding="utf-8").write(s.replace(old, new + old, 1))
-      print("split/uuid patched")
+      base64 -d <<'__DH_PY_SPLIT__' | xz -d > /tmp/split_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AfcA15dADSbSme4Ujxz98E0CgPqoVRsarJ2mhEjc3gwqO7UcxgtE7tVN0EPGXCosBFD
+      3Jah4Aiec4w7gWP+E5RFhNqnEJimRejxL5cncwdPvCENmt3MLfoEMBK6461oe0QnsqPS1/OLeWX764lgItVsHqsJzbabg4+hn89t
+      D/FV6ZNnjvGSGiNhv8htZWxIJsnFGWvAE3CXAAepDXbjqvvWmmFeusaxcxfj5qmiMhB5UpubQcth9Dpfo99Ph7OVVbMTFYZZgqMB
+      RtKMce54kNCwfv0sipaop/o/En7DemHk7/mVeNUyls27ftP+KBzz/3uR8s/3Ym2wsH7ZvgYR42+bL5Vtdm5cDB0VgBGCYTT1CEZ4
+      n1e47ewS4pKhG5sboGKXxfqzmuze1Rp8vVwWl+JFfGdVh6m2RkSWdChZ7JVkEoIsMUU2X5/PRWl6YceIUfgyxqZ1RjL7JuM0EYFx
+      5RczoIrggTkv5FeDcd51S7CyTzMWU8h+H8HCIH6qj833USpovBjqea7P2LmpbiNKWrO0OYPguT2WqhFcSSkg31Xbb5zsPRwj7mUP
+      iNuM60yInfPCNSd788RkSDaB5Wn1PjBSDtVHJbtlYhh6a1Iius9SjikU7v5M6gwg+/5VrVw3LMm1tSK3Y9x51IQ41M0CMMuYO5Wp
+      +HzatcEwKIxw3+eV4cTD64iTOQNwVgTTRaVZP9KwGoHmoxn+4Wj0h2pu4Wyqm7OemhbqSf0yiuiYpyQeXmxYXNAlJQdZDpsPxGLT
+      hfpMbOjcBOOyAtbt6g/XAizZjdl6Csxsup6tuPSNKNCFrprbQd1grxLGqBpqDVN+4dTfD2YtLzaBgHTTU8sKNmfR5IRabvRZrNoI
+      NtvbQQfcuI6tC/P1tYrUaMiB71Su9XwuHgi45LX0Pv4FZWqSC1ml5SP1guN7+NXLjQjGnTaURRO9qkn2kw9bE2ZWhy7huXD6GG93
+      Lk70ok0KTF7fhl+HELcJoyUJEEbzvfFiGfsF1TeGwD/ddYC9wCID9c8qG1WuEV0seMyBhaiNK0UOn6aeHNQxd9aUQSfqSOqmTIu7
+      Tj+LwXN8laLiqPVGlfuYI7cfbfd4UpLLNz/F0wgZOjyWTKaXOPhfokpoOHYiMH2MeBz4fhrB+sJ7Rn5qpbqunwkHMTwAAAC1FZuB
+      fUdMBAAB+gbdDwAAez1+J7HEZ/sCAAAAAARZWg==
       __DH_PY_SPLIT__
       python3 /tmp/split_fix.py
 
    - name: Magma portrait screen and no news thread
      run: |
       set -e
-      cat > /tmp/portrait_fix.py <<'__DH_PY_PORTRAIT__'
-      import sys
-      def sub(path, old, new):
-          s = open(path, encoding="utf-8").read()
-          if s.count(old) != 1:
-              sys.exit(f"{path}: anchor missing: {old}")
-          open(path, "w", encoding="utf-8").write(s.replace(old, new, 1))
-
-      if "DH_MAGMA_PORTRAIT" in open("src/runtime.rs", encoding="utf-8").read():
-          sys.exit(0)
-      # Magma Octopus is a portrait 320x480 game; the default virtual screen is landscape.
-      sub("src/runtime.rs", """    let width = vm.framework.gles.framebuffer().width().max(1) as i32;
-          let height = vm.framework.gles.framebuffer().height().max(1) as i32;
-          vm.framework.surface_size = (width, height);
-          // The manifest's Application""",
-      """    // DH_MAGMA_PORTRAIT
-          vm.framework.gles = crate::HostGles::new(crate::VirtualScreen { width: 320, height: 480 });
-          let width = 320;
-          let height = 480;
-          vm.framework.surface_size = (width, height);
-          // The manifest's Application""")
-      # The news/ads downloader has no network here and only raises the error banner.
-      sub("src/vm.rs", """                    let thread = object_arg(args, 0)?;
-                          if !self.started_threads.contains(&thread) {
-                              self.started_threads.push(thread);""",
-      """                    let thread = object_arg(args, 0)?;
-                          let news = matches!(self.heap_object(thread),
-                              Some(HeapObject::Instance { class_name, .. }) if class_name.starts_with("Lcom/magmamobile/mmusia/"));
-                          if !news && !self.started_threads.contains(&thread) {
-                              self.started_threads.push(thread);""")
-      print("portrait + mmusia patched")
+      base64 -d <<'__DH_PY_PORTRAIT__' | xz -d > /tmp/portrait_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AZQAsldADSbSme4Ujxz98E0Cfmeftl/z4fvDzYJQu9Tu+jNxrgB9LgF1Qs3+4L5rOrC
+      65BKaRSLn2e02T9NUMJOHAm2laJjFiG40NOd2XQ2tdfiAgh0KDPujXxVw5WF5CfL49EBUwQcW54QQYFvm53qKIdUkUOoPBNvsHtj
+      1h6LYN9/GDe3H1aAXR2RbGzMoQN1exTJ46h6kKTYbwIrRmgPKu0dFYZ3x+BJHMss2d6v/hy1yGMPvXEfu6xFPPgm7jxdo+VHtgS0
+      Pxd2Ewm8y+v7C5Nzq7F8kjBm6frkSlDlAawb7U1wNXMDC5ybcZdureZ4Mf5ff1BOGEW5R9R0+GWTXYr3vZJ3O470BcAUBWn68vDK
+      pZtpjaZcCgaYFc5leiIrN9bL+u3TG2aCtodeRO/tC/gBCSHriseA86W+h4VHLD+MgJ5fqfmvSPtxU1PfSM4mXYn3LS9oFUd5m8Hw
+      H6dmHfBG/5HEKMe9O47YtA0f7DyYpoSmGknEsnf2Zi89mEAF4+jQ3aIvWzMWPJNJzY6zBwatZvRQ1lWhnMXAbmZpu0E2pgHovhDn
+      IRLa7D2/EerAUo/l2AflsMXXehIc1/Rp5iROqhGRRmKEYjk5oIrHW8YzF+Y6L9yGwttNIodY6pN5ziTJHob8Qm5oCpmoMFHflWgL
+      fQJE7biifg9yEV6z0OJgGua+HvkZRDXmbh/BGla1t+OpOcb257d5mACuyaFv5sMQBNaA16BsB6QFtG5Q2gSyGifdBJ+HabKrCysM
+      OuTQIIvX2XSCfHJzohdlLl7SDviaqD4LWFlpzJqWj6si0xTYofUL4Q7umjNEApFAUf7xzjFx4rAdQy5e30KZG62M2YKGY2bgfenA
+      uJlE4I6KzKg7+dQExNkKmdLvqkwjPV7P86GvNaqTNdVIN7hsXmuTJqpuynKVupCcyKkYt6NK+m103df154QCEuF33zFMAAAAANu/
+      f/dXQsO5AAHlBdEMAAAE9s7ascRn+wIAAAAABFla
       __DH_PY_PORTRAIT__
       python3 /tmp/portrait_fix.py
 
@@ -4926,29 +4151,362 @@ jobs:
    - name: Dispatch touches straight to the game view
      run: |
       set -e
-      cat > /tmp/touch_direct_fix.py <<'__DH_PY_TDIRECT__'
-      import sys
-      v = "src/vm.rs"
-      s = open(v, encoding="utf-8").read()
-      if "DH_TOUCH_DIRECT" in s:
-          sys.exit(0)
-      old = """            if target.is_none() {
-                      for id in 0..self.heap.len() as ObjectId {
-                          if ["onTouchEvent", "dispatchTouchEvent"]"""
-      new = """            // DH_TOUCH_DIRECT: use the game view itself; scanning the whole heap per event takes hundreds of ms
-                  // on a 48k-method dex and can pick an unrelated object.
-                  if target.is_none() && self.has_instance_method(view, "onTouchEvent") {
-                      target = Some(view);
-                  }
-                  if target.is_none() {
-                      for id in 0..self.heap.len() as ObjectId {
-                          if ["onTouchEvent", "dispatchTouchEvent"]"""
-      if s.count(old) != 1:
-          sys.exit("touch target: anchor missing")
-      open(v, "w", encoding="utf-8").write(s.replace(old, new, 1))
-      print("direct touch target patched")
+      base64 -d <<'__DH_PY_TDIRECT__' | xz -d > /tmp/touch_direct_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AOaAcBdADSbSme4Ujxz98E0CgPqoVRsarJ2mhEjc3gwqO7UcxgtE7tVN0EPGXCosBFD
+      3Jah4Aiec4w7gWP+E5RFhNqnEJimRejxL5cnv7QqinDs51Y26QQaDGpqCiKqr1STwkdLBhzPO1G7MKHJg5qHYFF6Qjeh4sjGOKzG
+      0mdIciA6CcasiBX0HmVTUXrWXWfHcSDFSHseujz7dutF0OJPkPsSnaP9vrJybr39wxfB0uyPAhE10oDkMfPhjie1oC8nbhMxkDML
+      wuyc6/MOsb/KCed6BiGn4vKzZ7pKHCaMpDrTJCI4ONr88EmSy9+xj8EcMRtlTLSe7kX7XUX8y/ErBbCjrHOXKI3X2pPkcHMsB8aM
+      5wrdzrjxHXk0egIWdoMEQI9K9NHVbA4lSsG9IJhvP89EA2TZqL6NjmWYd4G9akHfpaT9Zli6tVjFqKviVtuyW42REU2esSfZA8u0
+      16PM3kc1Q2ugJMUHgXFgznNlG866GgBBsMrMY6nSa7uak8XgSAfXmaxGTI7AQOv7EInLI/9H9m0xFWJIu3dLv1Kgi5cNsWXCDR1y
+      Viq7Nv9D2ZUmkAqCtMaiu2jUJ+ZqR6qb2kjkMPwAdx5nLR4VlBEAAdwDmwcAAHkCB46xxGf7AgAAAAAEWVo=
       __DH_PY_TDIRECT__
       python3 /tmp/touch_direct_fix.py
+
+   - name: Context.getFileStreamPath (Bouncy Bill - mominis FilePref kept a null File)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_FSP__' | xz -d > /tmp/filestreampath_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ANbAfBdADSbSme4Ujxz98E0CgPqoVRsarJ2mhEjc3gwqO7UcxgtE7tVN0EPGXCosBFD
+      3Jah4Aiec4w7gWP+E5RFhNqnEJimRejxL5cjY5/nx4Vg09JcIL/I9HUm/EkztZ0cTgNpmmtLPkzq1rPrKj1E74c51S9PYuYLxIlY
+      P7sIhXZpkoptIPiyww2moOBEu3Q7vQk2igBjguoWElQb9YBg8PTBwVcDhQE4RPLuuk360SZq5V2R7NZ0PkvAq3c5GwWWFdSA0TEG
+      zKodTplBWeZ7fgZw8/2MM7r7Ya6CCtHxtcUJbXrCl5DM47fM/1djU3THkHUCuucPujBFOB9DR6i8HjSNuQreXTRHMhahNuGM3/Ou
+      HDgBrfdwwym4AcKqOI9szr1y3JaZAd5LbAsA/CaldTQBjg7EQELujEJ7q1Ssai96k5kYTiiKksiNQTpI55i1OthMlImfvFoqVwGq
+      W6JOKhSV+y37DgJCvXsnL0A9yXnEi77ye9IhejIlcdKbfKZ80iGLoXPI41m3VMigHbXmooDlov8d3Az85KVhTeZ5pCxtWFGLUbru
+      2nPjIWKc4VslagMXM1zNpYKqS3PKY4/WnRi5UMSR+jNxUz0MLujDr/h1PScw5s1ACzxh1RAYsgKk3syNg5BQpBQk6p678lhWRht8
+      0FcAMIPaLltqDHcAAYwE3AYAAC3cqDexxGf7AgAAAAAEWVo=
+      __DH_PY_FSP__
+      python3 /tmp/filestreampath_fix.py
+
+   - name: Real java.io file streams + File.renameTo + Context.openFileOutput/openFileInput (Bouncy Bill FilePref.save)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_REALIO__' | xz -d > /tmp/realio_fix.py
+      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
+      __DH_PY_REALIO__
+      python3 /tmp/realio_fix.py
+
+   - name: java.util.TimeZone / Date / Calendar / GregorianCalendar / SimpleDateFormat (Bouncy Bill SolonGame.extractFirstLaunchTimezoneOffsetFromUTC)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_TIME__' | xz -d > /tmp/timeapi_fix.py
+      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
+      __DH_PY_TIME__
+      python3 /tmp/timeapi_fix.py
+
+   - name: Thread/Throwable.getStackTrace returns an empty array (Bouncy Bill mominis AndroidLog)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_STK__' | xz -d > /tmp/stacktrace_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ARTAi5dABGIBMjiCin28HgENP04f2kzI5zf8rcluXq15XWyAnVBwax3JrGG+tIqrc9B
+      FZ7PXxEu8FKEGjxRzpCIETmu/C1nhghqN8CGmMmIZfkKCypUYlrGKudjUdqtYVcKsjjTy93B8MWUd6mUKBwZ2V6y4zG5Bwcg2lhi
+      zUKhZ6Wr0hRRcJnOzn8RvGlrgbzaykQKlqSDArhIrnmwaiMkT/At8yb73HmLXPbi7fdLhgKwSanr8VGUnNQ/JTFvDDon2f3k4AKy
+      +OhoKKHAA3WXmMJEkfM4HoBDA41rkrZioLjmQxtZ82JFY5U4AfQ+uM9CyQ0+QH4Ovk1hKJpXP+ATTDhDv+ND0iL17st+n1reTSKB
+      8WQl5ZpaF5FVs/uxLTp/g/+7d9eyiA+3C0co8jGqWAUo2pBja0qFkIHW5+vApiwcDo00pf39QVBM2fQvAWcI/56osWVlkrkmTOv6
+      6/2rnEV1802KiNvYVSGJWDXpSHskiAyxre5TWuomou81zFxVhi5kQJ2ek33mhu5pDm4SEt+U3VvHIdqkjZxgAzA1S1kV46ZDxw8m
+      zCm3bi+Q3yZd9mn2MpBheBB1DDVMp3nxqpiUbXVNPXiZ+piMjUBKnAUzf7ZdYaeoMk8M0wSHriSXGmT40kGyzCR30il1pofioE8v
+      Dq4LaYn2FnleYdBAEYoGv5DQEgO17jlWH2RFbJVlQP9dff2by2mJM575SJUC0JxpJTsFt+xoqjXHPpeySnV4DgAAAHHns0bOfikF
+      AAHKBNQIAAC5MIMhscRn+wIAAAAABFla
+      __DH_PY_STK__
+      python3 /tmp/stacktrace_fix.py
+
+   - name: Skip adience SdkService.isServiceProcess, StatFs/getDataDirectory/getAllStackTraces stubs, File.getAbsoluteFile, show Application.onCreate error (Bouncy Bill)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_APPFIX__' | xz -d > /tmp/appfix.py
+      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
+      __DH_PY_APPFIX__
+      python3 /tmp/appfix.py
+
+   - name: java.util.concurrent locks / CountDownLatch / Semaphore no-op stubs (Bouncy Bill GoogleAnalytics.<clinit>)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_CONC__' | xz -d > /tmp/concurrent_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Aq3A8ldABGIBMjiCin28HgENP04s5JonPCcABbZPVL0UVeY5X5HY6vWQWMZ/7hFeeiG
+      Ras8LeAc2As1BVnscuJ0kBz9Uo7C4Y3gj60ghmkJC7OFjBmBCniewP8QO7vsmTgTPSuX3T9OoSyXuOq8qCbX4+DAyfIg6nZrsB9n
+      7FWaBiBKXeyaVor4Keztc+w7T4cPdeGCQXD4Ym0HtL6XlCm2fXkqQWE018SNdlPXII2x3IoTMjuF0bkWOxH6CyhXk9igvQEF20ah
+      +1/RaDoJjZ0H1qk2TC6Ao4AnvZJh28TrAi5Bk3pB4MF6p6fpcI0QSnhVjr3oOU8KGILfBpdCSvIjO2kYtrPryynOjHunJqrZUpud
+      i65Pef57RyOz4gIEl5ksioaw0ii/FN1FBY5djJACxaVrIW7rPJ/utotxjAdBLJ0S7EfKz4FeHxJqSxeAkCoDGMOEzbD5ZQmxqXBk
+      sdlM2HrQVQzb21q3QZZqGESj0ICvp8PzpwKFtYw3cZ8cngoiLwxEVYKC8/ZzjKcYX8p82csoZUbkljbyzLuUZ/SI+Tdf1CVobFmm
+      nDXLWcQdYR+Hurolqr9kJMSE+Olkmj8jx6WvwBmQfOkfX2HH+o9+OhxK3pzXSuhYv1Udowv+8MC6GRw0DexMXsHWYpBoqz6f9N1l
+      x7Nytei/FCyB9S1cBf0EXhzKzmZLB6HaJGAauTwXRvHBoVTFsPFPzTAgGVFWakGuiA+IOh9Y4r65DrCLLJZTjPnU0NQHmhyHeWCN
+      M5gRr9QGZrLCwoXTmZZ73rBROq7wC0P0Lo2rOITJF7jdH5xt4MxWE5s3leQrUWEatrsSSFWGT+A/K9SvRoa0SE8FYPqaWVe0wZJc
+      uR3ZzpDesxnLbvehxTI3cYv6N73Do1Giu7MgiR7RjLXS6Uw/2RFL+noovFJoqoeBoB4XpryLNPGGHN4n/z0wx0N/3cOXpOdInq78
+      WNXghTte3p1gB8D+IZiRHOxVX85cK+HmcsUBBh6QgmFc0t8S1/BM8KU7snhHBWJ8GEfc61mk4tbRhz0DrTyDAGuMRrnlWLkD+QpF
+      2SmhG2yiVTokXvpJcednIQkh9welavEGEycl3UY53d0wfxnG/GtAsLhBZd8mWv5H9K/Xb/RXa0kGP8QKe/ezpXIoJqJzzw9y6FHr
+      bdYkZJ2ofHcOTg0I7Vt77qnp4O30ZUopbPR8U2cMqu1EEuAGM3QtK/jqqlfDDpptPOsOpJ2KGEiNbohpuQGEpZXvugdR7mS4IWMa
+      WMKFMNTykMtXDhwGo2FTfXYfCiF3bqqf9AAAAAArrY7hiqEAWwAB5Qe4FQAAEoXX9bHEZ/sCAAAAAARZWg==
+      __DH_PY_CONC__
+      python3 /tmp/concurrent_fix.py
+
+   - name: Real Java exceptions (try-catch tables, throw, move-exception, FileNotFoundException)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_EXC__' | xz -d > /tmp/exceptions_fix.py
+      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
+      __DH_PY_EXC__
+      python3 /tmp/exceptions_fix.py
+
+   - name: Persist the in-memory file system to Documents (FilePref / openFileOutput survive restarts)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_PERSIST__' | xz -d > /tmp/persist_fix.py
+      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
+      __DH_PY_PERSIST__
+      python3 /tmp/persist_fix.py
+
+   - name: Concurrent collections (CopyOnWriteArrayList, ConcurrentLinkedQueue, ConcurrentMap) and TimeUnit
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_COLL__' | xz -d > /tmp/collections_fix.py
+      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
+      __DH_PY_COLL__
+      python3 /tmp/collections_fix.py
+
+   - name: Ad / analytics / social / billing SDKs are no-ops with typed empty results (Bouncy Bill)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_ADSDK__' | xz -d > /tmp/adsdk_fix.py
+      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AkwBAxdABGIBMjiCin28HgENP04f77ACe4bemTci9vmjjehdB+cti5SPzZ60MgNbsBM
+      wEtE5OMv6XynovoQkabm2aeS/am4kG+g61viYXoloKxDmgJO1k/7IDstsxAqCAfJwOi/1tQWQPWTJxNxkNYqQ9JNFQ7+oxnnjfFm
+      gyg0bG7eW98dQkGRMYSj3Xa02XZPB+kZpiYYJVaamdrk6Ox/09LDMC1eLtflfKZ6QXrKNs5oGkqEyqVrKP4s9jSVvxuofNE1W+lY
+      /et9aRXqaove0glJbASMVbAuT7MCQViC30s58NE/RImpS+U9PE2lQPsV3JEnQHkTQVQVBq1wRKTZmXge8+4DHggFwal6RtwBHOue
+      ntVQLRbVcjz0nBP3EdhqNpMXP+1y72duzwI8FY/9QclUuSTvr31vY7s0D+rIb5CxQXhTcQOZBuryAVDyKd7mI+gDeHjCDJxknD4O
+      BSTMJM2KLsC4dMtGTZWqS0ytEcZMgwMrFF6Of/PF8NVVNhpz5vtDJChdA2J95UcfwwwTce7oO50TRSt8/vavBIkGImFIkKdBPFms
+      UvS5dxzf8woiaHq+zOdJ4e95vfMj6omC/xXYrncMdEq3f1vUyMegZCl0DGsdp1CaWPSL1uSJv79AbwxMsOsrlgcY/72QkHpQRvPT
+      Kus/891M7yHyzqExsVXl7m9EKGVx1RUDCkoLr2/HNtgppkpKwp4XS9oAbLOEPwTiUZmB90N7/Qt/OwLCFHWAURL7+6Op+6Di+92h
+      /ZKR+POW2y/Oj1f+FSeiR+uo7J/Tq852IqApJgP3jBpPU4RQZ3H7Xv4uRVJwfgDVltx+PTghn0dSsA+2OMEMMIehH/9mAKn7iCJ1
+      O+jYTuTHEsOpHbYBEOAJovaCT4hcLfIf7tgRDaI41sej/32MaXUaT2THg26ss6OzdzKb6gvgnrX3lmwEAwCVV9AoXms79VyL4Huh
+      1ABapQ3RJRxq3ff8sk/xYjZr2BlgIh+dex9d3AAqTupOnf+80Ze4NPGspJKOsFEsFZoAMR/tyEMCtIw81ZG1ypsXLy1WQkzwf3VQ
+      PW9efTBMzz15Icz3cScktvl+wXL3a+/vP8Svckx9B7N3IdBMZXYfdGQjMs1VejV8bIrj4AyVySst/5x1BRzCBGpciNSpX/M6au1H
+      YQbXelEw1ApGMU2gCSBR5yszgUt5i4AeChgBf2xsfvGj5uw/DARQcXBSr1EDJ3Du4Yh+A8N9hpXjBKDPMY4zy6UMI+SM+rEB2mKP
+      lI3lqVITIUVPeEKqjYBi5Z6N8mSAZfS5cRAuNK1u0XZdHca66lv+Ti+l5jGFyvZViEiyUJ6Rh1myDakQQUUNdoesMJFBiI+BiuER
+      pYbfeKFTyWwgtkX4jA8OCAAAnkzO5SsoXiMAAagIsRIAAH5SBryxxGf7AgAAAAAEWVo=
+      __DH_PY_ADSDK__
+      python3 /tmp/adsdk_fix.py
 
    - name: Retarget ios/ sources to iOS 6
      run: |
