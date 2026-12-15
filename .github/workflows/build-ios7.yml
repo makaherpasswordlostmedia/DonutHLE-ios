@@ -5847,6 +5847,298 @@ jobs:
       __DH_PY_EXC__
       python3 /tmp/exc_fix.py
 
+   - name: Asset InputStream.available()/read() (game data files were read as empty)
+     run: |
+      set -e
+      cat > /tmp/as_fix.py <<'__DH_PY_AS__'
+      # Asset InputStream.available()/read()/markSupported: AssetManager.open streams only handled skip/read(byte[])/close; available() fell into the
+      # empty java.io stub (0), so readFileBytes allocated byte[0] and every game data file (Variables.loadArrays, ResourceManager.loadStrings) was empty.
+      import sys
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:80]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+      patch("src/vm.rs", [
+      ('matches!(method_name, "skip" | "read" | "close") {\n            if let Some(Value::Object(stream)) = args.first() {',
+       'matches!(method_name, "skip" | "read" | "close" | "available" | "markSupported") { // DH_ASSETAVAIL\n            if let Some(Value::Object(stream)) = args.first() {'),
+      ('''                    let pos = self.object_field_int(stream, "dh_pos").unwrap_or(0).max(0) as usize;
+                          if method_name == "skip" {''',
+      '''                    let pos = self.object_field_int(stream, "dh_pos").unwrap_or(0).max(0) as usize;
+                          if method_name == "markSupported" {
+                              return Ok(Value::Int(0));
+                          }
+                          if method_name == "available" || (method_name == "read" && args.len() == 1) {
+                              let data = self.framework.assets.as_ref().and_then(|a| a.read(&name)).unwrap_or_default();
+                              if method_name == "available" {
+                                  return Ok(Value::Int(data.len().saturating_sub(pos) as i32));
+                              }
+                              if pos >= data.len() {
+                                  return Ok(Value::Int(-1));
+                              }
+                              self.set_object_field(stream, "dh_pos", Value::Int((pos + 1) as i32));
+                              return Ok(Value::Int(data[pos] as i32));
+                          }
+                          if method_name == "skip" {'''),
+      ], "DH_ASSETAVAIL")
+      __DH_PY_AS__
+      python3 /tmp/as_fix.py
+   - name: ActivityManager.getMemoryInfo and PackageManager.getInstallerPackageName
+     run: |
+      set -e
+      cat > /tmp/am_fix.py <<'__DH_PY_AM__'
+      # ActivityManager.getMemoryInfo (real values into MemoryInfo.availMem/threshold/lowMemory) and PackageManager.getInstallerPackageName (null = sideloaded).
+      # Both used to fall into the generic android.app/Context "return Void" branch, so the game saw availMem == 0 (and a Void instead of null).
+      import sys
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:80]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+      patch("src/vm.rs", [
+      ('''                "hasSystemFeature" => Ok(Value::Int(0)),''',
+      '''                "getInstallerPackageName" => Ok(Value::Null), // DH_MEMINFO
+                      "hasSystemFeature" => Ok(Value::Int(0)),'''),
+      ('''        if class_name == "Landroid/content/pm/PackageManager;" {
+                  return match method_name {
+                      "getPackageInfo" => {''',
+      '''        if method_name == "getMemoryInfo" && (class_name == "Landroid/app/ActivityManager;" || class_name == "Landroid/content/Context;") {
+                  if let Some(Value::Object(info)) = args.get(1) {
+                      let info = *info;
+                      self.set_object_field(info, "Landroid/app/ActivityManager$MemoryInfo;->availMem:J", Value::Long(256 * 1024 * 1024));
+                      self.set_object_field(info, "Landroid/app/ActivityManager$MemoryInfo;->threshold:J", Value::Long(24 * 1024 * 1024));
+                      self.set_object_field(info, "Landroid/app/ActivityManager$MemoryInfo;->lowMemory:Z", Value::Int(0));
+                      self.set_object_field(info, "availMem", Value::Long(256 * 1024 * 1024));
+                      self.set_object_field(info, "threshold", Value::Long(24 * 1024 * 1024));
+                      self.set_object_field(info, "lowMemory", Value::Int(0));
+                  }
+                  return Ok(Value::Void);
+              }
+              if class_name == "Landroid/content/pm/PackageManager;" {
+                  return match method_name {
+                      "getPackageInfo" => {'''),
+      ], "DH_MEMINFO")
+      __DH_PY_AM__
+      python3 /tmp/am_fix.py
+
+   - name: java.util.Calendar / GregorianCalendar (real date math, UTC)
+     run: |
+      set -e
+      cat > /tmp/cal_fix.py <<'__DH_PY_CAL__'
+      # java.util.Calendar / GregorianCalendar (UTC, same zone as the emulated TimeZone). Bouncy Bill's Indicators.getCalendar* (used by the Lua scripts)
+      # and AndroidFacebook.parseAge call them; nothing implemented them. State: epoch millis in field "time" (like java.util.Date).
+      import sys
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:80]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+      CODE = r'''        // DH_CALENDAR
+              if matches!(class_name, "Ljava/util/Calendar;" | "Ljava/util/GregorianCalendar;") {
+                  fn civil(ms: i64) -> (i64, i64, i64, i64, i64, i64, i64, i64) {
+                      let days = ms.div_euclid(86_400_000);
+                      let rem = ms.rem_euclid(86_400_000);
+                      let z = days + 719_468;
+                      let era = z.div_euclid(146_097);
+                      let doe = z.rem_euclid(146_097);
+                      let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+                      let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+                      let mp = (5 * doy + 2) / 153;
+                      let d = doy - (153 * mp + 2) / 5 + 1;
+                      let m = if mp < 10 { mp + 3 } else { mp - 9 };
+                      let y = yoe + era * 400 + i64::from(m <= 2);
+                      (y, m, d, rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60, rem % 1000, days)
+                  }
+                  fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+                      let y = y - i64::from(m <= 2);
+                      let era = y.div_euclid(400);
+                      let yoe = y.rem_euclid(400);
+                      let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+                      era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+                  }
+                  fn leap(y: i64) -> bool { (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 }
+                  // compose from (year, month0 any, day, h, mi, s, ms); month overflow is normalised like lenient Calendar
+                  fn compose(y: i64, mon0: i64, d: i64, h: i64, mi: i64, s: i64, ms: i64) -> i64 {
+                      let y = y + mon0.div_euclid(12);
+                      let m = mon0.rem_euclid(12) + 1;
+                      (days_from_civil(y, m, 1) + d - 1) * 86_400_000 + h * 3_600_000 + mi * 60_000 + s * 1000 + ms
+                  }
+                  let read_time = |vm: &Self, id: ObjectId| -> i64 {
+                      match vm.heap_object(id) {
+                          Some(HeapObject::Instance { fields, .. }) => match fields.get("time") {
+                              Some(Value::Long(value)) => *value,
+                              _ => 0,
+                          },
+                          _ => 0,
+                      }
+                  };
+                  let long_at = |i: usize| -> Option<i64> {
+                      match args.get(i) { Some(Value::Long(v)) => Some(*v), Some(Value::Int(v)) => Some(i64::from(*v)), _ => None }
+                  };
+                  match method_name {
+                      "getInstance" => {
+                          let now = self.virtual_now_ms();
+                          let cal = self.alloc_instance("Ljava/util/GregorianCalendar;");
+                          self.set_object_field(cal, "time", Value::Long(now));
+                          return Ok(Value::Object(cal));
+                      }
+                      "<init>" => {
+                          let receiver = object_arg(args, 0)?;
+                          let time = if args.len() >= 4 {
+                              compose(long_at(1).unwrap_or(1970), long_at(2).unwrap_or(0), long_at(3).unwrap_or(1),
+                                      long_at(4).unwrap_or(0), long_at(5).unwrap_or(0), long_at(6).unwrap_or(0), 0)
+                          } else {
+                              self.virtual_now_ms()
+                          };
+                          self.set_object_field(receiver, "time", Value::Long(time));
+                          return Ok(Value::Void);
+                      }
+                      "getTimeInMillis" => {
+                          let receiver = object_arg(args, 0)?;
+                          return Ok(Value::Long(read_time(&*self, receiver)));
+                      }
+                      "setTimeInMillis" => {
+                          let receiver = object_arg(args, 0)?;
+                          self.set_object_field(receiver, "time", Value::Long(long_at(1).unwrap_or(0)));
+                          return Ok(Value::Void);
+                      }
+                      "getTime" => {
+                          let receiver = object_arg(args, 0)?;
+                          let time = read_time(&*self, receiver);
+                          let date = self.alloc_instance("Ljava/util/Date;");
+                          self.set_object_field(date, "time", Value::Long(time));
+                          return Ok(Value::Object(date));
+                      }
+                      "setTime" => {
+                          let receiver = object_arg(args, 0)?;
+                          let other = object_arg(args, 1)?;
+                          let time = read_time(&*self, other);
+                          self.set_object_field(receiver, "time", Value::Long(time));
+                          return Ok(Value::Void);
+                      }
+                      "get" | "getActualMaximum" | "getActualMinimum" => {
+                          let receiver = object_arg(args, 0)?;
+                          let field = int_arg(args, 1)?;
+                          let (y, m, d, h, mi, s, ms, days) = civil(read_time(&*self, receiver));
+                          if method_name != "get" {
+                              let mdays = [31, if leap(y) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+                              let value = match (method_name, field) {
+                                  ("getActualMaximum", 5) => mdays[(m - 1) as usize],
+                                  ("getActualMaximum", 6) => if leap(y) { 366 } else { 365 },
+                                  ("getActualMaximum", 2) => 11,
+                                  ("getActualMaximum", 7) => 7,
+                                  ("getActualMaximum", 11) => 23,
+                                  ("getActualMaximum", 12) | ("getActualMaximum", 13) => 59,
+                                  ("getActualMaximum", 14) => 999,
+                                  ("getActualMinimum", 5) | ("getActualMinimum", 6) | ("getActualMinimum", 7) | ("getActualMinimum", 1) => 1,
+                                  _ => 0,
+                              };
+                              return Ok(Value::Int(value as i32));
+                          }
+                          let value = match field {
+                              1 => y,
+                              2 => m - 1,
+                              5 => d,
+                              6 => days - days_from_civil(y, 1, 1) + 1,
+                              7 => (days + 4).rem_euclid(7) + 1, // 1970-01-01 was a Thursday (5); SUNDAY = 1
+                              9 => i64::from(h >= 12),
+                              10 => h % 12,
+                              11 => h,
+                              12 => mi,
+                              13 => s,
+                              14 => ms,
+                              3 => (days - days_from_civil(y, 1, 1)) / 7 + 1,
+                              4 => (d - 1) / 7 + 1,
+                              8 => (d - 1) / 7 + 1,
+                              15 | 16 => 0,
+                              _ => 0,
+                          };
+                          return Ok(Value::Int(value as i32));
+                      }
+                      "set" => {
+                          let receiver = object_arg(args, 0)?;
+                          let (mut y, mut m, mut d, mut h, mut mi, mut s, mut ms, _) = civil(read_time(&*self, receiver));
+                          m -= 1;
+                          if args.len() == 3 {
+                              let v = long_at(2).unwrap_or(0);
+                              match int_arg(args, 1)? {
+                                  1 => y = v, 2 => m = v, 5 => d = v, 11 => h = v, 10 => h = v + if h >= 12 { 12 } else { 0 },
+                                  12 => mi = v, 13 => s = v, 14 => ms = v, 9 => h = h % 12 + if v == 1 { 12 } else { 0 },
+                                  _ => {}
+                              }
+                          } else {
+                              y = long_at(1).unwrap_or(y); m = long_at(2).unwrap_or(m); d = long_at(3).unwrap_or(d);
+                              if args.len() > 4 { h = long_at(4).unwrap_or(h); mi = long_at(5).unwrap_or(mi); }
+                              if args.len() > 6 { s = long_at(6).unwrap_or(s); }
+                          }
+                          self.set_object_field(receiver, "time", Value::Long(compose(y, m, d, h, mi, s, ms)));
+                          return Ok(Value::Void);
+                      }
+                      "add" | "roll" => {
+                          let receiver = object_arg(args, 0)?;
+                          let field = int_arg(args, 1)?;
+                          let amount = long_at(2).unwrap_or(0);
+                          let time = read_time(&*self, receiver);
+                          let (y, m, d, h, mi, s, ms, _) = civil(time);
+                          let next = match field {
+                              1 => compose(y + amount, m - 1, d.min(if m == 2 && !leap(y + amount) { 28 } else { d }), h, mi, s, ms),
+                              2 => {
+                                  let target_m0 = (m - 1) + amount;
+                                  let ty = y + target_m0.div_euclid(12);
+                                  let tm = target_m0.rem_euclid(12);
+                                  let mdays = [31, if leap(ty) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][tm as usize];
+                                  compose(y, target_m0, d.min(mdays), h, mi, s, ms)
+                              }
+                              3 | 4 => time + amount * 7 * 86_400_000,
+                              5 | 6 | 7 | 8 => time + amount * 86_400_000,
+                              9 => time + amount * 12 * 3_600_000,
+                              10 | 11 => time + amount * 3_600_000,
+                              12 => time + amount * 60_000,
+                              13 => time + amount * 1000,
+                              14 => time + amount,
+                              _ => time,
+                          };
+                          self.set_object_field(receiver, "time", Value::Long(next));
+                          return Ok(Value::Void);
+                      }
+                      "before" | "after" | "compareTo" | "equals" => {
+                          let receiver = object_arg(args, 0)?;
+                          let other = object_arg(args, 1)?;
+                          let order = read_time(&*self, receiver).cmp(&read_time(&*self, other));
+                          return Ok(Value::Int(match method_name {
+                              "before" => i32::from(order == std::cmp::Ordering::Less),
+                              "after" => i32::from(order == std::cmp::Ordering::Greater),
+                              "equals" => i32::from(order == std::cmp::Ordering::Equal),
+                              _ => order as i32,
+                          }));
+                      }
+                      "getTimeZone" => return Ok(Value::Object(self.alloc_instance("Ljava/util/TimeZone;"))),
+                      "setTimeZone" | "setLenient" | "clear" | "setFirstDayOfWeek" => return Ok(Value::Void),
+                      "getFirstDayOfWeek" => return Ok(Value::Int(1)),
+                      "isLeapYear" => return Ok(Value::Int(i32::from(leap(int_arg(args, 1)? as i64)))),
+                      _ => {}
+                  }
+              }
+      '''
+      patch("src/vm.rs", [('        if class_name == "Landroid/os/Vibrator;" {', CODE + '        if class_name == "Landroid/os/Vibrator;" {')], "DH_CALENDAR")
+      __DH_PY_CAL__
+      python3 /tmp/cal_fix.py
+
    - name: Show the swallowed Application.onCreate failure in the Launch failed dialog
      run: |
       set -e
