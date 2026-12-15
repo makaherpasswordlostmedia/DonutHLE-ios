@@ -4508,6 +4508,61 @@ jobs:
       __DH_PY_ADSDK__
       python3 /tmp/adsdk_fix.py
 
+   - name: Enum.valueOf(Class String) and ByteBuffer with a real backing byte array (Bouncy Bill initSettings and loadStrings)
+     run: |
+      set -e
+      base64 -d <<'__DH_PY_BB__' | xz -d > /tmp/bytebuffer_fix.py
+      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
+      xGf7AgAAAAAEWVo=
+      __DH_PY_BB__
+      python3 /tmp/bytebuffer_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
