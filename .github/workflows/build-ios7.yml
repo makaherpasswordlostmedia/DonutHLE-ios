@@ -4236,529 +4236,2393 @@ jobs:
       __DH_PY_REALIO__
       python3 /tmp/realio_fix.py
 
-   - name: java.util.TimeZone / Date / Calendar / GregorianCalendar / SimpleDateFormat (Bouncy Bill SolonGame.extractFirstLaunchTimezoneOffsetFromUTC)
+   - name: TimeZone / Date shim (Bouncy Bill - SolonGame.extractFirstLaunchTimezoneOffsetFromUTC killed onCreate because TimeZone.getDefault was not implemented)
      run: |
       set -e
-      base64 -d <<'__DH_PY_TIME__' | xz -d > /tmp/timeapi_fix.py
-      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
-      __DH_PY_TIME__
-      python3 /tmp/timeapi_fix.py
+      cat > /tmp/timezone_fix.py <<'__DH_PY_TZ__'
+      # Bouncy Bill World Cup: "framework method Ljava/util/TimeZone;->getDefault is not implemented ... in
+      # Lplatforms/Android/SolonGame;->extractFirstLaunchTimezoneOffsetFromUTC" (SolonGame.gameStartInit, called from onCreate).
+      # The game only records TimeZone.getDefault().getRawOffset() as the "first launch UTC offset", so a UTC zone is enough.
+      # NOTE: auto-stub cannot cover this: getDefault() returns an object, the stub would hand back null and the next
+      # getRawOffset() would die with a null object reference.
+      # Also adds a minimal java.util.Date (the dex uses new Date()/getTime()/before()/after()/compareTo()).
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_TIMEZONE" in s:
+          print("timezone already patched"); sys.exit(0)
+      anchor = '        if class_name == "Landroid/os/Vibrator;" {'
+      if s.count(anchor) != 1:
+          sys.exit("anchor missing or ambiguous (%d): Vibrator" % s.count(anchor))
+      stub = '''        // DH_TIMEZONE: java.util.TimeZone (always UTC) and java.util.Date (epoch millis in a "time" field)
+              if class_name == "Ljava/util/TimeZone;" {
+                  return match method_name {
+                      "getDefault" | "getTimeZone" => Ok(Value::Object(self.alloc_instance("Ljava/util/TimeZone;"))),
+                      "getRawOffset" | "getOffset" | "getDSTSavings" => Ok(Value::Int(0)),
+                      "useDaylightTime" | "inDaylightTime" | "observesDaylightTime" => Ok(Value::Int(0)),
+                      "getID" | "getDisplayName" => Ok(Value::Object(self.alloc_string("UTC"))),
+                      _ => Ok(Value::Void), // <init>, setDefault, setID, setRawOffset
+                  };
+              }
+              if class_name == "Ljava/util/Date;" {
+                  let read_time = |vm: &Self, id: ObjectId| -> i64 {
+                      match vm.heap_object(id) {
+                          Some(HeapObject::Instance { fields, .. }) => match fields.get("time") {
+                              Some(Value::Long(value)) => *value,
+                              _ => 0,
+                          },
+                          _ => 0,
+                      }
+                  };
+                  match method_name {
+                      "<init>" | "setTime" => {
+                          let receiver = object_arg(args, 0)?;
+                          let time = match args.get(1) {
+                              Some(Value::Long(value)) => *value,
+                              _ => self.virtual_now_ms(),
+                          };
+                          self.set_object_field(receiver, "time", Value::Long(time));
+                          return Ok(Value::Void);
+                      }
+                      "getTime" => {
+                          let receiver = object_arg(args, 0)?;
+                          return Ok(Value::Long(read_time(&*self, receiver)));
+                      }
+                      "before" | "after" | "compareTo" => {
+                          let receiver = object_arg(args, 0)?;
+                          let other = object_arg(args, 1)?;
+                          let order = read_time(&*self, receiver).cmp(&read_time(&*self, other));
+                          return Ok(Value::Int(match method_name {
+                              "before" => i32::from(order == std::cmp::Ordering::Less),
+                              "after" => i32::from(order == std::cmp::Ordering::Greater),
+                              _ => order as i32,
+                          }));
+                      }
+                      "toString" | "toLocaleString" => {
+                          let receiver = object_arg(args, 0)?;
+                          let text = read_time(&*self, receiver).to_string();
+                          return Ok(Value::Object(self.alloc_string(text)));
+                      }
+                      _ => {}
+                  }
+              }
+      '''
+      s = s.replace(anchor, stub + anchor, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("timezone patched")
+      __DH_PY_TZ__
+      python3 /tmp/timezone_fix.py
 
-   - name: Thread/Throwable.getStackTrace returns an empty array (Bouncy Bill mominis AndroidLog)
+   - name: StackTrace shim (Bouncy Bill - AndroidLog clinit needs Thread.getStackTrace to return an array of StackTraceElement)
      run: |
       set -e
-      base64 -d <<'__DH_PY_STK__' | xz -d > /tmp/stacktrace_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ARTAi5dABGIBMjiCin28HgENP04f2kzI5zf8rcluXq15XWyAnVBwax3JrGG+tIqrc9B
-      FZ7PXxEu8FKEGjxRzpCIETmu/C1nhghqN8CGmMmIZfkKCypUYlrGKudjUdqtYVcKsjjTy93B8MWUd6mUKBwZ2V6y4zG5Bwcg2lhi
-      zUKhZ6Wr0hRRcJnOzn8RvGlrgbzaykQKlqSDArhIrnmwaiMkT/At8yb73HmLXPbi7fdLhgKwSanr8VGUnNQ/JTFvDDon2f3k4AKy
-      +OhoKKHAA3WXmMJEkfM4HoBDA41rkrZioLjmQxtZ82JFY5U4AfQ+uM9CyQ0+QH4Ovk1hKJpXP+ATTDhDv+ND0iL17st+n1reTSKB
-      8WQl5ZpaF5FVs/uxLTp/g/+7d9eyiA+3C0co8jGqWAUo2pBja0qFkIHW5+vApiwcDo00pf39QVBM2fQvAWcI/56osWVlkrkmTOv6
-      6/2rnEV1802KiNvYVSGJWDXpSHskiAyxre5TWuomou81zFxVhi5kQJ2ek33mhu5pDm4SEt+U3VvHIdqkjZxgAzA1S1kV46ZDxw8m
-      zCm3bi+Q3yZd9mn2MpBheBB1DDVMp3nxqpiUbXVNPXiZ+piMjUBKnAUzf7ZdYaeoMk8M0wSHriSXGmT40kGyzCR30il1pofioE8v
-      Dq4LaYn2FnleYdBAEYoGv5DQEgO17jlWH2RFbJVlQP9dff2by2mJM575SJUC0JxpJTsFt+xoqjXHPpeySnV4DgAAAHHns0bOfikF
-      AAHKBNQIAAC5MIMhscRn+wIAAAAABFla
-      __DH_PY_STK__
+      cat > /tmp/stacktrace_fix.py <<'__DH_PY_STACKTRACE_SHIM__'
+      # Bouncy Bill World Cup: "opcode 0x21: value in v1 is not an object: Void in Lcom/mominis/platform/AndroidLog;->
+      # countImplementationGarbageStackFrames" (AndroidLog.<clinit>, reached through PlatformFactory.<init> from gameStartInit).
+      # Thread.currentThread().getStackTrace() fell through the Thread shim and came back as Void, so array-length failed.
+      # This returns a plausible frame array (the game looks for the frame named countImplementationGarbageStackFrames and
+      # uses its index to skip logger frames) and implements the StackTraceElement getters.
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_STACKTRACE" in s:
+          print("stacktrace already patched"); sys.exit(0)
+      anchor = '        if class_name == "Landroid/os/Vibrator;" {'
+      if s.count(anchor) != 1:
+          sys.exit("anchor missing or ambiguous (%d): Vibrator" % s.count(anchor))
+      stub = '''        // DH_STACKTRACE: Thread/Throwable.getStackTrace() and java.lang.StackTraceElement
+              if method_name == "getStackTrace" && class_name.starts_with("Ljava/lang/") {
+                  let frames: [(&str, &str, &str, i32); 5] = [
+                      ("dalvik.system.VMStack", "getThreadStackTrace", "VMStack.java", -2),
+                      ("java.lang.Thread", "getStackTrace", "Thread.java", 599),
+                      ("com.mominis.platform.AndroidLog", "countImplementationGarbageStackFrames", "AndroidLog.java", 1),
+                      ("com.mominis.platform.AndroidLog", "<clinit>", "AndroidLog.java", 1),
+                      ("java.lang.Thread", "run", "Thread.java", 856),
+                  ];
+                  let mut values = Vec::new();
+                  for (owner, method, file, line) in frames {
+                      let frame = self.alloc_instance("Ljava/lang/StackTraceElement;");
+                      self.set_object_field(frame, "cls", Value::String(owner.to_owned()));
+                      self.set_object_field(frame, "method", Value::String(method.to_owned()));
+                      self.set_object_field(frame, "file", Value::String(file.to_owned()));
+                      self.set_object_field(frame, "line", Value::Int(line));
+                      values.push(Value::Object(frame));
+                  }
+                  return Ok(Value::Object(self.alloc(HeapObject::Array {
+                      component: "Ljava/lang/StackTraceElement;".to_owned(),
+                      values,
+                  })));
+              }
+              if class_name == "Ljava/lang/StackTraceElement;" {
+                  let receiver = object_arg(args, 0)?;
+                  let text = |vm: &Self, key: &str| vm.object_field_string(receiver, key).unwrap_or_default();
+                  match method_name {
+                      "getMethodName" => {
+                          let value = text(&*self, "method");
+                          return Ok(Value::Object(self.alloc_string(value)));
+                      }
+                      "getClassName" => {
+                          let value = text(&*self, "cls");
+                          return Ok(Value::Object(self.alloc_string(value)));
+                      }
+                      "getFileName" => {
+                          let value = text(&*self, "file");
+                          return Ok(Value::Object(self.alloc_string(value)));
+                      }
+                      "getLineNumber" => {
+                          return Ok(Value::Int(self.object_field_int(receiver, "line").unwrap_or(-1)));
+                      }
+                      "isNativeMethod" => return Ok(Value::Int(0)),
+                      "toString" => {
+                          let value = format!(
+                              "{}.{}({}:{})",
+                              text(&*self, "cls"),
+                              text(&*self, "method"),
+                              text(&*self, "file"),
+                              self.object_field_int(receiver, "line").unwrap_or(-1)
+                          );
+                          return Ok(Value::Object(self.alloc_string(value)));
+                      }
+                      _ => {}
+                  }
+              }
+      '''
+      s = s.replace(anchor, stub + anchor, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("stacktrace patched")
+      __DH_PY_STACKTRACE_SHIM__
       python3 /tmp/stacktrace_fix.py
 
-   - name: Skip adience SdkService.isServiceProcess, StatFs/getDataDirectory/getAllStackTraces stubs, File.getAbsoluteFile, show Application.onCreate error (Bouncy Bill)
+   - name: Real Java threads (emulator setting "Real threads" in the library toolbar - each Thread keeps its own stack and is resumed instead of restarted every frame)
      run: |
       set -e
-      base64 -d <<'__DH_PY_APPFIX__' | xz -d > /tmp/appfix.py
-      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
-      __DH_PY_APPFIX__
-      python3 /tmp/appfix.py
+      cat > /tmp/rt_fix.py <<'__DH_PY_RT__'
+      # Real (resumable) Java threads, opt-in. Until now every started Thread got one "slice" per frame: a yield (sleep/wait/budget) made the
+      # interpreter return Void out of the whole call chain, so the thread's stack was thrown away and run() restarted from the top next frame.
+      # With the in-app setting "Real threads" ON (toolbar of the library screen), each Java thread instead runs on its own OS thread that keeps its stack. Only one thread
+      # ever runs at a time (the scheduler hands a baton over under a Mutex/Condvar), so the VM is never touched concurrently. A yield now
+      # parks the thread and the next frame resumes it exactly where it stopped. With the setting OFF (default) nothing changes.
+      import sys, re
 
-   - name: java.util.concurrent locks / CountDownLatch / Semaphore no-op stubs (Bouncy Bill GoogleAnalytics.<clinit>)
-     run: |
-      set -e
-      base64 -d <<'__DH_PY_CONC__' | xz -d > /tmp/concurrent_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Aq3A8ldABGIBMjiCin28HgENP04s5JonPCcABbZPVL0UVeY5X5HY6vWQWMZ/7hFeeiG
-      Ras8LeAc2As1BVnscuJ0kBz9Uo7C4Y3gj60ghmkJC7OFjBmBCniewP8QO7vsmTgTPSuX3T9OoSyXuOq8qCbX4+DAyfIg6nZrsB9n
-      7FWaBiBKXeyaVor4Keztc+w7T4cPdeGCQXD4Ym0HtL6XlCm2fXkqQWE018SNdlPXII2x3IoTMjuF0bkWOxH6CyhXk9igvQEF20ah
-      +1/RaDoJjZ0H1qk2TC6Ao4AnvZJh28TrAi5Bk3pB4MF6p6fpcI0QSnhVjr3oOU8KGILfBpdCSvIjO2kYtrPryynOjHunJqrZUpud
-      i65Pef57RyOz4gIEl5ksioaw0ii/FN1FBY5djJACxaVrIW7rPJ/utotxjAdBLJ0S7EfKz4FeHxJqSxeAkCoDGMOEzbD5ZQmxqXBk
-      sdlM2HrQVQzb21q3QZZqGESj0ICvp8PzpwKFtYw3cZ8cngoiLwxEVYKC8/ZzjKcYX8p82csoZUbkljbyzLuUZ/SI+Tdf1CVobFmm
-      nDXLWcQdYR+Hurolqr9kJMSE+Olkmj8jx6WvwBmQfOkfX2HH+o9+OhxK3pzXSuhYv1Udowv+8MC6GRw0DexMXsHWYpBoqz6f9N1l
-      x7Nytei/FCyB9S1cBf0EXhzKzmZLB6HaJGAauTwXRvHBoVTFsPFPzTAgGVFWakGuiA+IOh9Y4r65DrCLLJZTjPnU0NQHmhyHeWCN
-      M5gRr9QGZrLCwoXTmZZ73rBROq7wC0P0Lo2rOITJF7jdH5xt4MxWE5s3leQrUWEatrsSSFWGT+A/K9SvRoa0SE8FYPqaWVe0wZJc
-      uR3ZzpDesxnLbvehxTI3cYv6N73Do1Giu7MgiR7RjLXS6Uw/2RFL+noovFJoqoeBoB4XpryLNPGGHN4n/z0wx0N/3cOXpOdInq78
-      WNXghTte3p1gB8D+IZiRHOxVX85cK+HmcsUBBh6QgmFc0t8S1/BM8KU7snhHBWJ8GEfc61mk4tbRhz0DrTyDAGuMRrnlWLkD+QpF
-      2SmhG2yiVTokXvpJcednIQkh9welavEGEycl3UY53d0wfxnG/GtAsLhBZd8mWv5H9K/Xb/RXa0kGP8QKe/ezpXIoJqJzzw9y6FHr
-      bdYkZJ2ofHcOTg0I7Vt77qnp4O30ZUopbPR8U2cMqu1EEuAGM3QtK/jqqlfDDpptPOsOpJ2KGEiNbohpuQGEpZXvugdR7mS4IWMa
-      WMKFMNTykMtXDhwGo2FTfXYfCiF3bqqf9AAAAAArrY7hiqEAWwAB5Qe4FQAAEoXX9bHEZ/sCAAAAAARZWg==
-      __DH_PY_CONC__
-      python3 /tmp/concurrent_fix.py
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:80]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
 
-   - name: Real Java exceptions (try-catch tables, throw, move-exception, FileNotFoundException)
-     run: |
-      set -e
-      base64 -d <<'__DH_PY_EXC__' | xz -d > /tmp/exceptions_fix.py
-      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
-      __DH_PY_EXC__
-      python3 /tmp/exceptions_fix.py
+      patch("src/dhlog.rs", [(
+          "static DH_SAVE_DIR: Mutex<String> = Mutex::new(String::new());\n",
+          '''static DH_SAVE_DIR: Mutex<String> = Mutex::new(String::new());
+      // DH_REALTHREADS: emulator setting "Real threads" (iOS library toolbar -> donuthle_set_real_threads before launch).
+      static DH_RT_ON: AtomicBool = AtomicBool::new(false);
+      pub fn set_real_threads(on: bool) {
+          DH_RT_ON.store(on, Ordering::Relaxed);
+      }
+      pub fn real_threads_enabled() -> bool {
+          DH_RT_ON.load(Ordering::Relaxed)
+      }
+      ''')], "DH_REALTHREADS")
 
-   - name: Persist the in-memory file system to Documents (FilePref / openFileOutput survive restarts)
-     run: |
-      set -e
-      base64 -d <<'__DH_PY_PERSIST__' | xz -d > /tmp/persist_fix.py
-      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
-      __DH_PY_PERSIST__
-      python3 /tmp/persist_fix.py
+      patch("src/lib.rs", [(
+          '#[no_mangle]\npub extern "C" fn donuthle_set_auto_stub(enabled: i32) {\n    vm::set_auto_stub(enabled != 0);\n}\n',
+          '#[no_mangle]\npub extern "C" fn donuthle_set_auto_stub(enabled: i32) {\n    vm::set_auto_stub(enabled != 0);\n}\n\n'
+          '/// DH_REALTHREADS: run every Java Thread on its own resumable stack (emulator setting "Real threads"). Call before launch.\n'
+          '#[no_mangle]\npub extern "C" fn donuthle_set_real_threads(enabled: i32) {\n    dhlog::set_real_threads(enabled != 0);\n}\n',
+      )], "DH_REALTHREADS")
 
-   - name: Concurrent collections (CopyOnWriteArrayList, ConcurrentLinkedQueue, ConcurrentMap) and TimeUnit
-     run: |
-      set -e
-      base64 -d <<'__DH_PY_COLL__' | xz -d > /tmp/collections_fix.py
-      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
-      __DH_PY_COLL__
-      python3 /tmp/collections_fix.py
+      patch("ios/DHBridge.h", [(
+          "void donuthle_set_auto_stub(int32_t enabled);\n",
+          "void donuthle_set_auto_stub(int32_t enabled);\nvoid donuthle_set_real_threads(int32_t enabled); // DH_REALTHREADS\n",
+      )], "DH_REALTHREADS")
 
-   - name: Ad / analytics / social / billing SDKs are no-ops with typed empty results (Bouncy Bill)
-     run: |
-      set -e
-      base64 -d <<'__DH_PY_ADSDK__' | xz -d > /tmp/adsdk_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AkwBAxdABGIBMjiCin28HgENP04f77ACe4bemTci9vmjjehdB+cti5SPzZ60MgNbsBM
-      wEtE5OMv6XynovoQkabm2aeS/am4kG+g61viYXoloKxDmgJO1k/7IDstsxAqCAfJwOi/1tQWQPWTJxNxkNYqQ9JNFQ7+oxnnjfFm
-      gyg0bG7eW98dQkGRMYSj3Xa02XZPB+kZpiYYJVaamdrk6Ox/09LDMC1eLtflfKZ6QXrKNs5oGkqEyqVrKP4s9jSVvxuofNE1W+lY
-      /et9aRXqaove0glJbASMVbAuT7MCQViC30s58NE/RImpS+U9PE2lQPsV3JEnQHkTQVQVBq1wRKTZmXge8+4DHggFwal6RtwBHOue
-      ntVQLRbVcjz0nBP3EdhqNpMXP+1y72duzwI8FY/9QclUuSTvr31vY7s0D+rIb5CxQXhTcQOZBuryAVDyKd7mI+gDeHjCDJxknD4O
-      BSTMJM2KLsC4dMtGTZWqS0ytEcZMgwMrFF6Of/PF8NVVNhpz5vtDJChdA2J95UcfwwwTce7oO50TRSt8/vavBIkGImFIkKdBPFms
-      UvS5dxzf8woiaHq+zOdJ4e95vfMj6omC/xXYrncMdEq3f1vUyMegZCl0DGsdp1CaWPSL1uSJv79AbwxMsOsrlgcY/72QkHpQRvPT
-      Kus/891M7yHyzqExsVXl7m9EKGVx1RUDCkoLr2/HNtgppkpKwp4XS9oAbLOEPwTiUZmB90N7/Qt/OwLCFHWAURL7+6Op+6Di+92h
-      /ZKR+POW2y/Oj1f+FSeiR+uo7J/Tq852IqApJgP3jBpPU4RQZ3H7Xv4uRVJwfgDVltx+PTghn0dSsA+2OMEMMIehH/9mAKn7iCJ1
-      O+jYTuTHEsOpHbYBEOAJovaCT4hcLfIf7tgRDaI41sej/32MaXUaT2THg26ss6OzdzKb6gvgnrX3lmwEAwCVV9AoXms79VyL4Huh
-      1ABapQ3RJRxq3ff8sk/xYjZr2BlgIh+dex9d3AAqTupOnf+80Ze4NPGspJKOsFEsFZoAMR/tyEMCtIw81ZG1ypsXLy1WQkzwf3VQ
-      PW9efTBMzz15Icz3cScktvl+wXL3a+/vP8Svckx9B7N3IdBMZXYfdGQjMs1VejV8bIrj4AyVySst/5x1BRzCBGpciNSpX/M6au1H
-      YQbXelEw1ApGMU2gCSBR5yszgUt5i4AeChgBf2xsfvGj5uw/DARQcXBSr1EDJ3Du4Yh+A8N9hpXjBKDPMY4zy6UMI+SM+rEB2mKP
-      lI3lqVITIUVPeEKqjYBi5Z6N8mSAZfS5cRAuNK1u0XZdHca66lv+Ti+l5jGFyvZViEiyUJ6Rh1myDakQQUUNdoesMJFBiI+BiuER
-      pYbfeKFTyWwgtkX4jA8OCAAAnkzO5SsoXiMAAagIsRIAAH5SBryxxGf7AgAAAAAEWVo=
-      __DH_PY_ADSDK__
-      python3 /tmp/adsdk_fix.py
+      patch("ios/DHRunner.h", [(
+          "@property (nonatomic) BOOL autoStub; // must be set before -start\n",
+          "@property (nonatomic) BOOL autoStub; // must be set before -start\n@property (nonatomic) BOOL realThreads; // DH_REALTHREADS: must be set before -start\n",
+      )], "DH_REALTHREADS")
 
-   - name: Enum.valueOf(Class String) and ByteBuffer with a real backing byte array (Bouncy Bill initSettings and loadStrings)
+      patch("ios/DHRunner.m", [
+       ("        donuthle_set_auto_stub(self.autoStub ? 1 : 0);\n",
+        "        donuthle_set_auto_stub(self.autoStub ? 1 : 0);\n        donuthle_set_real_threads(self.realThreads ? 1 : 0); // DH_REALTHREADS\n"),
+       ("gpu=%d autostub=%d\"", "gpu=%d autostub=%d realthreads=%d\""),
+       ("self.gpu, self.autoStub];", "self.gpu, self.autoStub, self.realThreads];"),
+      ], "DH_REALTHREADS")
+
+      patch("ios/DHGameViewController.m", [(
+          '    _runner.autoStub = [[NSUserDefaults standardUserDefaults] boolForKey:@"autostub"];\n',
+          '    _runner.autoStub = [[NSUserDefaults standardUserDefaults] boolForKey:@"autostub"];\n    _runner.realThreads = [[NSUserDefaults standardUserDefaults] boolForKey:@"realthreads"]; // DH_REALTHREADS\n',
+      )], "DH_REALTHREADS")
+
+      patch("ios/DHLibraryViewController.m", [
+       ("- (void)viewDidLoad {\n",
+        '''// DH_REALTHREADS: setting "Real threads" (toolbar at the bottom of the library). OFF = the old per-frame thread slices.
+      - (NSString *)realThreadsTitle {
+          return [[NSUserDefaults standardUserDefaults] boolForKey:@"realthreads"] ? @"Real threads: ON" : @"Real threads: OFF";
+      }
+
+      - (void)toggleRealThreads {
+          NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+          [defaults setBool:![defaults boolForKey:@"realthreads"] forKey:@"realthreads"];
+          [defaults synchronize];
+          UIBarButtonItem *item = self.toolbarItems.count > 1 ? self.toolbarItems[1] : nil;
+          item.title = [self realThreadsTitle];
+      }
+
+      - (void)viewDidLoad {
+      '''),
+       ("    self.navigationItem.rightBarButtonItem =\n",
+        '''    self.toolbarItems = @[
+              [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],
+              [[UIBarButtonItem alloc] initWithTitle:[self realThreadsTitle] style:UIBarButtonItemStylePlain target:self action:@selector(toggleRealThreads)],
+              [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil]];
+          self.navigationItem.rightBarButtonItem =
+      '''),
+       ("- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reload]; }\n",
+        '''- (void)viewWillAppear:(BOOL)animated {
+          [super viewWillAppear:animated];
+          [self.navigationController setToolbarHidden:NO animated:animated]; // DH_REALTHREADS
+          [self reload];
+      }
+
+      - (void)viewWillDisappear:(BOOL)animated {
+          [super viewWillDisappear:animated];
+          [self.navigationController setToolbarHidden:YES animated:animated];
+      }
+      '''),
+      ], "DH_REALTHREADS")
+
+      types = '''const THREAD_SLICE_LIMIT: usize = 6_000_000;
+      // DH_REALTHREADS: coroutine-style Java threads (see real_threads_enabled in dhlog.rs)
+      const RT_STACK_BYTES: usize = 16 * 1024 * 1024;
+      struct RtBox<T>(T);
+      // Safety: only one thread runs VM code at any time (baton passing under RtShared::phase), so the payload is never used concurrently.
+      unsafe impl<T> Send for RtBox<T> {}
+      enum RtPhase {
+          Idle,
+          Run,
+          Parked,
+          Done(Result<Value, VmError>),
+      }
+      struct RtShared {
+          phase: std::sync::Mutex<RtBox<RtPhase>>,
+          cv: std::sync::Condvar,
+      }
+      '''
+
+      methods = '''    // DH_REALTHREADS
+          fn rt_can_park(&self) -> bool {
+              self.in_thread_slice && self.rt_current.is_some()
+          }
+
+          /// Identity of the running Java thread for lock ownership (-1 = main/UI thread).
+          fn rt_cur(&self) -> i32 {
+              self.current_thread.map_or(-1, |thread| thread as i32)
+          }
+
+          /// Runs on the coroutine's own OS thread: give the baton back to the scheduler and sleep until the next slice resumes us.
+          fn rt_park(&mut self) {
+              let Some(shared) = self.rt_current.clone() else {
+                  return;
+              };
+              let depth = self.call_depth;
+              self.frame_steps = self.slice_limit + 1; // the scheduler reads this as "yielded"
+              {
+                  let mut phase = shared.phase.lock().unwrap_or_else(|e| e.into_inner());
+                  phase.0 = RtPhase::Parked;
+                  shared.cv.notify_all();
+                  while !matches!(phase.0, RtPhase::Run) {
+                      phase = shared.cv.wait(phase).unwrap_or_else(|e| e.into_inner());
+                  }
+              }
+              self.call_depth = depth;
+          }
+
+          /// One slice of a real thread: start it on first use, then hand it the baton until it parks or finishes.
+          fn rt_run_slice(&mut self, thread: ObjectId) -> Option<Result<Value, VmError>> {
+              let target = if self.has_instance_method(thread, "run") {
+                  thread
+              } else {
+                  self.object_field_object(thread, "target")?
+              };
+              let shared = match self.rt_threads.get(&thread) {
+                  Some(existing) => existing.clone(),
+                  None => {
+                      let shared = std::sync::Arc::new(RtShared {
+                          phase: std::sync::Mutex::new(RtBox(RtPhase::Idle)),
+                          cv: std::sync::Condvar::new(),
+                      });
+                      let worker = shared.clone();
+                      let vm_ptr = self as *mut Self as usize;
+                      let spawned = std::thread::Builder::new()
+                          .name("donuthle-java-thread".to_owned())
+                          .stack_size(RT_STACK_BYTES)
+                          .spawn(move || {
+                              {
+                                  let mut phase = worker.phase.lock().unwrap_or_else(|e| e.into_inner());
+                                  while !matches!(phase.0, RtPhase::Run) {
+                                      phase = worker.cv.wait(phase).unwrap_or_else(|e| e.into_inner());
+                                  }
+                              }
+                              // Safety: the scheduler is blocked in rt_run_slice while this thread runs.
+                              let vm = unsafe { &mut *(vm_ptr as *mut Vm<'static>) };
+                              let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                  vm.run_instance_method(target, "run", Vec::new())
+                              }))
+                              .unwrap_or_else(|_| Err(vm.error(0, 0, "Java thread panicked")));
+                              let mut phase = worker.phase.lock().unwrap_or_else(|e| e.into_inner());
+                              phase.0 = RtPhase::Done(result);
+                              worker.cv.notify_all();
+                          });
+                      if spawned.is_err() {
+                          crate::dhlog::log("real threads: could not start an OS thread, running this Java thread in slices instead");
+                          return Some(self.run_instance_method(target, "run", Vec::new()));
+                      }
+                      self.rt_threads.insert(thread, shared.clone());
+                      shared
+                  }
+              };
+              let scheduler_depth = self.call_depth;
+              self.rt_current = Some(shared.clone());
+              let finished = {
+                  let mut phase = shared.phase.lock().unwrap_or_else(|e| e.into_inner());
+                  phase.0 = RtPhase::Run;
+                  shared.cv.notify_all();
+                  while matches!(phase.0, RtPhase::Run) {
+                      phase = shared.cv.wait(phase).unwrap_or_else(|e| e.into_inner());
+                  }
+                  match std::mem::replace(&mut phase.0, RtPhase::Idle) {
+                      RtPhase::Done(result) => Some(result),
+                      other => {
+                          phase.0 = other;
+                          None
+                      }
+                  }
+              };
+              self.rt_current = None;
+              self.call_depth = scheduler_depth;
+              match finished {
+                  Some(result) => {
+                      self.rt_threads.remove(&thread);
+                      if self.frame_steps > self.slice_limit {
+                          self.frame_steps = 0; // finished, not yielded
+                      }
+                      Some(result)
+                  }
+                  None => Some(Ok(Value::Void)),
+              }
+          }
+
+          /// One cooperative slice for every started `Thread` (threads are not real here).'''
+
+      patch("src/vm.rs", [
+       ("const THREAD_SLICE_LIMIT: usize = 6_000_000;\n", types),
+       ("    frame_steps: usize,\n    canvas_stack: Vec<CanvasState>,\n",
+        "    frame_steps: usize,\n    rt_threads: HashMap<ObjectId, std::sync::Arc<RtShared>>, // DH_REALTHREADS\n    rt_current: Option<std::sync::Arc<RtShared>>, // DH_REALTHREADS: the coroutine that holds the baton\n    canvas_stack: Vec<CanvasState>,\n"),
+       ("            frame_steps: 0,\n            canvas_stack: Vec::new(),\n",
+        "            frame_steps: 0,\n            rt_threads: HashMap::new(),\n            rt_current: None,\n            canvas_stack: Vec::new(),\n"),
+       ("    /// One cooperative slice for every started `Thread` (threads are not real here).", methods),
+       ('            let outcome = if self.has_instance_method(thread, "run") {\n',
+        '            let outcome = if crate::dhlog::real_threads_enabled() {\n                self.rt_run_slice(thread)\n            } else if self.has_instance_method(thread, "run") {\n'),
+       ("                if self.frame_steps > step_limit {\n                    if !self.in_thread_slice {\n                        self.frame_truncated = true;\n                    }\n                    return Ok(Value::Void);\n                }\n",
+        "                if self.frame_steps > step_limit {\n                    if self.rt_can_park() {\n                        // DH_REALTHREADS: keep the stack, sleep until the next frame resumes this thread right here\n                        self.rt_park();\n                    } else {\n                        if !self.in_thread_slice {\n                            self.frame_truncated = true;\n                        }\n                        return Ok(Value::Void);\n                    }\n                }\n"),
+      ], "DH_REALTHREADS")
+      __DH_PY_RT__
+      python3 /tmp/rt_fix.py
+
+   - name: ReentrantLock/ReentrantReadWriteLock/Condition (Bouncy Bill - GoogleAnalytics.<clinit> killed Application.onCreate because ReentrantLock.<init> was not implemented)
      run: |
       set -e
-      base64 -d <<'__DH_PY_BB__' | xz -d > /tmp/bytebuffer_fix.py
-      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
-      xGf7AgAAAAAEWVo=
+      cat > /tmp/locks_fix.py <<'__DH_PY_LOCKS__'
+      # Bouncy Bill World Cup: "framework method Ljava/util/concurrent/locks/ReentrantLock;-><init> is not implemented ...
+      # in Lmominis/common/analytics/GoogleAnalytics;-><clinit> in GameApplication.initAnalytics". onCreate then aborted and
+      # ResourceManager.<clinit> hit a null object reference. Locks keep real hold-count state (threads are cooperative).
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_LOCKS" in s:
+          print("locks already patched"); sys.exit(0)
+      anchor = '        if class_name == "Landroid/os/Vibrator;" {'
+      if s.count(anchor) != 1:
+          sys.exit("anchor missing or ambiguous (%d): Vibrator" % s.count(anchor))
+      stub = '''        // DH_LOCKS: java.util.concurrent.locks.* with real state: reentrant hold count, owner, fairness flag, and read/write lock objects.
+              // With the "Real threads" setting ON (real Java threads) a lock held by another thread really blocks lock(), tryLock() fails, and
+              // Condition.await() releases the lock, sleeps until signal()/signalAll() and takes the lock back - no spurious wakeups.
+              // With the setting OFF threads are re-entered slices that cannot be suspended mid-call, so a free lock is always acquirable and
+              // await() ends the slice until a signal arrives. The main/UI thread never blocks (nothing could wake it).
+              if class_name.starts_with("Ljava/util/concurrent/locks/") {
+                  let receiver = match args.first() {
+                      Some(Value::Object(id)) => *id,
+                      _ => return Ok(Value::Void),
+                  };
+                  let real = crate::dhlog::real_threads_enabled();
+                  let me = self.rt_cur();
+                  let holds = self.object_field_int(receiver, "holds").unwrap_or(0);
+                  let owner = self.object_field_int(receiver, "owner").unwrap_or(-2);
+                  return match method_name {
+                      "<init>" => {
+                          self.set_object_field(receiver, "holds", Value::Int(0));
+                          self.set_object_field(receiver, "owner", Value::Int(-2));
+                          let fair = matches!(args.get(1), Some(Value::Int(v)) if *v != 0);
+                          self.set_object_field(receiver, "fair", Value::Int(fair as i32));
+                          Ok(Value::Void)
+                      }
+                      "lock" | "lockInterruptibly" => {
+                          while real
+                              && self.rt_can_park()
+                              && self.object_field_int(receiver, "holds").unwrap_or(0) > 0
+                              && self.object_field_int(receiver, "owner").unwrap_or(-2) != me
+                          {
+                              self.rt_park();
+                          }
+                          let held = self.object_field_int(receiver, "holds").unwrap_or(0);
+                          self.set_object_field(receiver, "holds", Value::Int(held + 1));
+                          self.set_object_field(receiver, "owner", Value::Int(me));
+                          Ok(Value::Void)
+                      }
+                      "tryLock" => {
+                          if real && holds > 0 && owner != me && self.rt_can_park() {
+                              Ok(Value::Int(0))
+                          } else {
+                              self.set_object_field(receiver, "holds", Value::Int(holds + 1));
+                              self.set_object_field(receiver, "owner", Value::Int(me));
+                              Ok(Value::Int(1))
+                          }
+                      }
+                      "unlock" => {
+                          let left = (holds - 1).max(0);
+                          self.set_object_field(receiver, "holds", Value::Int(left));
+                          if left == 0 {
+                              self.set_object_field(receiver, "owner", Value::Int(-2));
+                          }
+                          Ok(Value::Void)
+                      }
+                      "isLocked" | "isWriteLocked" => Ok(Value::Int((holds > 0) as i32)),
+                      "isHeldByCurrentThread" | "isWriteLockedByCurrentThread" => {
+                          Ok(Value::Int((holds > 0 && (!real || owner == me)) as i32))
+                      }
+                      "getHoldCount" | "getWriteHoldCount" => Ok(Value::Int(if !real || owner == me { holds } else { 0 })),
+                      "getReadHoldCount" | "getReadLockCount" => Ok(Value::Int(holds)),
+                      "isFair" => Ok(Value::Int(self.object_field_int(receiver, "fair").unwrap_or(0))),
+                      "hasQueuedThreads" | "getQueueLength" => Ok(Value::Int(0)),
+                      "hasWaiters" | "getWaitQueueLength" => {
+                          Ok(Value::Int(self.object_field_int(receiver, "waiters").unwrap_or(0)))
+                      }
+                      "readLock" | "writeLock" => {
+                          let key = if method_name == "readLock" { "read" } else { "write" };
+                          let lock = match self.object_field_object(receiver, key) {
+                              Some(existing) => existing,
+                              None => {
+                                  let created = self.alloc_instance("Ljava/util/concurrent/locks/ReentrantLock;");
+                                  self.set_object_field(created, "holds", Value::Int(0));
+                                  self.set_object_field(created, "owner", Value::Int(-2));
+                                  self.set_object_field(receiver, key, Value::Object(created));
+                                  created
+                              }
+                          };
+                          Ok(Value::Object(lock))
+                      }
+                      "newCondition" => {
+                          let condition = self.alloc_instance("Ljava/util/concurrent/locks/Condition;");
+                          self.set_object_field(condition, "lock", Value::Object(receiver));
+                          Ok(Value::Object(condition))
+                      }
+                      "signal" | "signalAll" => {
+                          if real {
+                              let waiters = self.object_field_int(receiver, "waiters").unwrap_or(0);
+                              let tickets = self.object_field_int(receiver, "tickets").unwrap_or(0);
+                              let granted = if method_name == "signal" { (tickets + 1).min(waiters) } else { waiters };
+                              self.set_object_field(receiver, "tickets", Value::Int(granted));
+                          } else if self.object_field_int(receiver, "waiting").unwrap_or(0) != 0 {
+                              self.set_object_field(receiver, "signaled", Value::Int(1));
+                          }
+                          Ok(Value::Void)
+                      }
+                      "await" | "awaitUninterruptibly" | "awaitNanos" | "awaitUntil" => {
+                          let mut woken = false;
+                          if real && self.rt_can_park() {
+                              let lock = self.object_field_object(receiver, "lock");
+                              let saved = lock.and_then(|l| self.object_field_int(l, "holds")).unwrap_or(0);
+                              if let Some(l) = lock {
+                                  self.set_object_field(l, "holds", Value::Int(0));
+                                  self.set_object_field(l, "owner", Value::Int(-2));
+                              }
+                              let waiters = self.object_field_int(receiver, "waiters").unwrap_or(0);
+                              self.set_object_field(receiver, "waiters", Value::Int(waiters + 1));
+                              while self.object_field_int(receiver, "tickets").unwrap_or(0) <= 0 {
+                                  self.rt_park();
+                              }
+                              let tickets = self.object_field_int(receiver, "tickets").unwrap_or(1);
+                              let waiters = self.object_field_int(receiver, "waiters").unwrap_or(1);
+                              self.set_object_field(receiver, "tickets", Value::Int((tickets - 1).max(0)));
+                              self.set_object_field(receiver, "waiters", Value::Int((waiters - 1).max(0)));
+                              if let Some(l) = lock {
+                                  while self.object_field_int(l, "holds").unwrap_or(0) > 0
+                                      && self.object_field_int(l, "owner").unwrap_or(-2) != me
+                                  {
+                                      self.rt_park();
+                                  }
+                                  self.set_object_field(l, "holds", Value::Int(saved));
+                                  self.set_object_field(l, "owner", Value::Int(me));
+                              }
+                              woken = true;
+                          } else if self.object_field_int(receiver, "signaled").unwrap_or(0) != 0 {
+                              self.set_object_field(receiver, "signaled", Value::Int(0));
+                              self.set_object_field(receiver, "waiting", Value::Int(0));
+                              woken = true;
+                          } else if self.in_thread_slice {
+                              self.set_object_field(receiver, "waiting", Value::Int(1));
+                              self.frame_steps = self.slice_limit + 1;
+                          }
+                          Ok(match method_name {
+                              "awaitNanos" => Value::Long(1),
+                              "awaitUntil" => Value::Int(woken as i32),
+                              _ => Value::Void,
+                          })
+                      }
+                      _ => Ok(Value::Void),
+                  };
+              }
+      '''
+      s = s.replace(anchor, stub + anchor, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("locks patched")
+      __DH_PY_LOCKS__
+      python3 /tmp/locks_fix.py
+
+   - name: Enum.valueOf(Class, String) and real java.nio buffers with data (Bouncy Bill - GameApplication.initSettings OriginMode.valueOf, ResourceManager.loadStrings getLong)
+     run: |
+      set -e
+      cat > /tmp/bb_fix.py <<'__DH_PY_BB__'
+      # Bouncy Bill World Cup, after the ReentrantLock fix (buffer limit violations abort with BufferOverflow/Underflow/IndexOutOfBounds):
+      #  1) "Ljava/lang/Enum;->valueOf ... (Object, "GooglePlay") in AndroidUtils$OriginMode.valueOf" (GameApplication.initSettings):
+      #     Enum.valueOf(Class, String) is now real: it initialises the enum class and returns the constant whose static field has that name.
+      #  2) "Ljava/nio/ByteBuffer;->getLong" in ResourceManager.loadStrings: java.nio buffers only tracked position/limit and every get returned 0.
+      #     They now hold real data. Every Byte/Short/Char/Int/FloatBuffer has a byte store (big-endian, the Java default; allocated on first
+      #     access; ByteBuffer.wrap shares the byte[], Short/Char/Int/FloatBuffer.wrap read and write the very same array; buffers over 2 MB use
+      #     sparse 4 KB pages so only touched memory is held): relative/absolute get/put of byte, short, char, int, long, float, double, bulk
+      #     get/put of arrays, slice/duplicate/asReadOnlyBuffer and asShort/Char/Int/FloatBuffer views share one store. ByteOrder is real:
+      #     ByteOrder.LITTLE_ENDIAN/BIG_ENDIAN/nativeOrder() are singletons, buffer.order()/order(x) are honoured by every multi-byte access.
+      import sys
+
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:90]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+
+      ENUM_OLD = '''                    "ordinal" => return Ok(Value::Int(self.object_field_int(this, "dh_ordinal").unwrap_or(0))),
+      '''
+      ENUM_NEW = '''                    // DH_ENUM_VALUEOF: Enum.valueOf(Class, String) = the enum constant (a static field of that class) with this name
+                          "valueOf" => {
+                              let descriptor = match self.heap_object(this) {
+                                  Some(HeapObject::Class(descriptor)) => descriptor.clone(),
+                                  _ => String::new(),
+                              };
+                              let wanted = self.string_arg(args, 1)?;
+                              self.ensure_class_initialized(&descriptor)?;
+                              let key = self
+                                  .dex
+                                  .fields
+                                  .iter()
+                                  .position(|f| f.class_name == descriptor && f.name == wanted)
+                                  .and_then(|i| self.dex.field_key(i));
+                              if let Some(Value::Object(constant)) = key.and_then(|k| self.static_fields.get(&k).cloned()) {
+                                  return Ok(Value::Object(constant));
+                              }
+                              return Err(self.error(0, 0, format!("No enum constant {descriptor}.{wanted}")));
+                          }
+      ''' + ENUM_OLD
+
+      WRAP_OLD = '''                    return Ok(new_buffer(self, class_name, length));
+                      }
+                      _ => {}
+                  }
+                  if let Some(Value::Object(receiver)) = args.first().cloned() {'''
+      WRAP_NEW = '''                    let buffer = new_buffer(self, class_name, length);
+                          // DH_BYTEBUFFER: wrap() keeps the caller's array as the store (byte[] for ByteBuffer, the typed array for the others)
+                          if let (Value::Object(id), Some(Value::Object(array))) = (&buffer, args.first()) {
+                              let (id, array) = (*id, *array);
+                              let key = if Self::dh_elem_size(class_name) == 1 { "arr" } else { "src" };
+                              self.set_object_field(id, key, Value::Object(array));
+                              self.set_object_field(id, "base", Value::Int(0));
+                              if args.len() == 3 {
+                                  let offset = int_arg(args, 1)?.clamp(0, length);
+                                  let count = int_arg(args, 2)?.clamp(0, length - offset);
+                                  self.set_object_field(id, "pos", Value::Int(offset));
+                                  self.set_object_field(id, "lim", Value::Int(offset + count));
+                              }
+                          }
+                          return Ok(buffer);
+                      }
+                      _ => {}
+                  }
+                  if let Some(Value::Object(receiver)) = args.first().cloned() {
+                      if let Some(value) = self.dh_buffer_checked(receiver, method_name, args)? {
+                          return Ok(value);
+                      }'''
+
+      VIEW_OLD = '''                    "hasArray" => return Ok(Value::Int(0)),
+                          "array" => return Ok(Value::Null),
+                          "slice" | "duplicate" | "asReadOnlyBuffer" => {
+                              return Ok(new_buffer(self, &receiver_class, (limit - position).max(0)));
+                          }'''
+      VIEW_NEW = '''                    "hasArray" => {
+                              return Ok(Value::Int(
+                                  (self.object_field_object(receiver, "arr").is_some() || self.object_field_object(receiver, "src").is_some()) as i32,
+                              ))
+                          }
+                          "array" => {
+                              return Ok(match self.object_field_object(receiver, "arr").or_else(|| self.object_field_object(receiver, "src")) {
+                                  Some(array) => Value::Object(array),
+                                  None => Value::Null,
+                              })
+                          }
+                          "arrayOffset" => return Ok(Value::Int(field(self, "base"))),
+                          "slice" | "duplicate" | "asReadOnlyBuffer" => {
+                              let same_window = method_name != "slice";
+                              let view = new_buffer(self, &receiver_class, if same_window { capacity } else { (limit - position).max(0) });
+                              if let Value::Object(id) = &view {
+                                  // the view shares the store, so writes through either buffer are seen by both
+                                  self.dh_share(receiver, *id, if same_window { 0 } else { position });
+                                  if same_window {
+                                      self.set_object_field(*id, "lim", Value::Int(limit));
+                                      self.set_object_field(*id, "pos", Value::Int(position));
+                                  }
+                              }
+                              return Ok(view);
+                          }'''
+
+      ASVIEW_OLD = '''                        let elements = (limit - position) / if method_name == "asShortBuffer" || method_name == "asCharBuffer" { 2 } else { 4 };
+                              return Ok(new_buffer(self, &class, elements.max(0)));'''
+      ASVIEW_NEW = '''                        let width = if method_name == "asShortBuffer" || method_name == "asCharBuffer" { 2 } else { 4 };
+                              let elements = (limit - position) / width;
+                              let view = new_buffer(self, &class, elements.max(0));
+                              if let Value::Object(id) = &view {
+                                  self.dh_share(receiver, *id, position);
+                              }
+                              return Ok(view);'''
+
+      FIELD_OLD = "    canvas_stack: Vec<CanvasState>,\n"
+      FIELD_NEW = "    dh_pages: HashMap<ObjectId, HashMap<usize, Vec<u8>>>, // DH_BYTEBUFFER: sparse 4 KB pages of buffers over 2 MB\n    canvas_stack: Vec<CanvasState>,\n"
+      INIT_OLD = "            canvas_stack: Vec::new(),\n"
+      INIT_NEW = "            dh_pages: HashMap::new(),\n            canvas_stack: Vec::new(),\n"
+
+      SGET_OLD = "                            // DH_PIXEL: primitive wrapper TYPE constants are Class objects named by their primitive descriptor\n"
+      SGET_NEW = '''                            // DH_BYTEBUFFER: ByteOrder.LITTLE_ENDIAN / BIG_ENDIAN are the two ByteOrder singletons
+                                  if field.class_name == "Ljava/nio/ByteOrder;" && (field.name == "LITTLE_ENDIAN" || field.name == "BIG_ENDIAN") {
+                                      let order = self.dh_byte_order(field.name == "LITTLE_ENDIAN");
+                                      self.static_fields.insert(field_key.clone(), Value::Object(order));
+                                  }
+      ''' + SGET_OLD
+
+      BO_OLD = '''        if class_name == "Ljava/nio/ByteOrder;" {
+                  return Ok(Value::Object(self.alloc_instance("Ljava/nio/ByteOrder;")));
+              }'''
+      BO_NEW = '''        if class_name == "Ljava/nio/ByteOrder;" {
+                  if method_name == "toString" {
+                      let little = matches!(args.first(), Some(Value::Object(o)) if self.object_field_int(*o, "le") == Some(1));
+                      let name = (if little { "LITTLE_ENDIAN" } else { "BIG_ENDIAN" }).to_owned();
+                      return Ok(Value::Object(self.alloc_string(name)));
+                  }
+                  // nativeOrder(): the iOS ARM CPU is little endian
+                  return Ok(Value::Object(self.dh_byte_order(true)));
+              }'''
+
+      HELPER_ANCHOR = '''    fn resolved_scalar(&self, value: &Value) -> Value {'''
+      HELPER = '''    // DH_BYTEBUFFER: real java.nio buffers. A buffer reads/writes one of three stores: a byte[] (arr), sparse pages (store, for
+          // buffers over 2 MB) or, for wrap()ped typed buffers, the caller's own typed array (src). Multi-byte access honours order(). Position/limit violations abort with the Java exception name (this VM cannot throw).
+          fn dh_elem_size(class_name: &str) -> usize {
+              match class_name {
+                  "Ljava/nio/ShortBuffer;" | "Ljava/nio/CharBuffer;" => 2,
+                  "Ljava/nio/IntBuffer;" | "Ljava/nio/FloatBuffer;" => 4,
+                  _ => 1,
+              }
+          }
+
+          fn dh_swap(bits: u64, width: usize) -> u64 {
+              if width <= 1 {
+                  bits
+              } else {
+                  bits.swap_bytes() >> (64 - 8 * width as u32)
+              }
+          }
+
+          fn dh_byte_order(&mut self, little: bool) -> ObjectId {
+              let key = if little { "dh_byteorder_le" } else { "dh_byteorder_be" };
+              if let Some(Value::Object(id)) = self.static_fields.get(key) {
+                  return *id;
+              }
+              let id = self.alloc_instance("Ljava/nio/ByteOrder;");
+              self.set_object_field(id, "le", Value::Int(little as i32));
+              self.static_fields.insert(key.to_owned(), Value::Object(id));
+              id
+          }
+
+          fn dh_buf_read(values: &[Value], start: usize, width: usize) -> Option<u64> {
+              let window = values.get(start..start.checked_add(width)?)?;
+              let mut bits = 0u64;
+              for value in window {
+                  let byte = match value {
+                      Value::Int(v) => *v as u8,
+                      Value::Long(v) => *v as u8,
+                      _ => 0,
+                  };
+                  bits = (bits << 8) | byte as u64;
+              }
+              Some(bits)
+          }
+
+          fn dh_buf_write(values: &mut [Value], start: usize, width: usize, bits: u64) -> bool {
+              let Some(window) = values.get_mut(start..start + width) else {
+                  return false;
+              };
+              for (k, slot) in window.iter_mut().enumerate() {
+                  *slot = Value::Int(((bits >> (8 * (width - 1 - k))) as u8) as i8 as i32);
+              }
+              true
+          }
+
+          /// The byte store of a buffer as (object, paged), allocated (zero filled) on first use.
+          fn dh_store_for(&mut self, receiver: ObjectId) -> Option<(ObjectId, bool)> {
+              if let Some(array) = self.object_field_object(receiver, "arr") {
+                  return Some((array, false));
+              }
+              if let Some(owner) = self.object_field_object(receiver, "store") {
+                  return Some((owner, true));
+              }
+              let class = match self.heap_object(receiver) {
+                  Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                  _ => return None,
+              };
+              let size = self.object_field_int(receiver, "cap").unwrap_or(0).max(0) as usize * Self::dh_elem_size(&class);
+              self.set_object_field(receiver, "base", Value::Int(0));
+              if size <= 2 * 1024 * 1024 {
+                  let array = self.alloc(HeapObject::Array { component: "B".to_owned(), values: vec![Value::Int(0); size] });
+                  self.set_object_field(receiver, "arr", Value::Object(array));
+                  Some((array, false))
+              } else {
+                  self.dh_pages.entry(receiver).or_default();
+                  self.set_object_field(receiver, "storesz", Value::Int(size.min(i32::MAX as usize) as i32));
+                  self.set_object_field(receiver, "store", Value::Object(receiver));
+                  Some((receiver, true))
+              }
+          }
+
+          fn dh_rd(&self, store: (ObjectId, bool), little: bool, start: usize, width: usize) -> Option<u64> {
+              let bits = if !store.1 {
+                  match self.heap_object(store.0) {
+                      Some(HeapObject::Array { values, .. }) => Self::dh_buf_read(values, start, width)?,
+                      _ => return None,
+                  }
+              } else {
+                  let size = self.object_field_int(store.0, "storesz")? as usize;
+                  if start.checked_add(width)? > size {
+                      return None;
+                  }
+                  let pages = self.dh_pages.get(&store.0);
+                  let mut bits = 0u64;
+                  for k in 0..width {
+                      let at = start + k;
+                      let byte = pages.and_then(|p| p.get(&(at >> 12))).map_or(0, |page| page[at & 4095]);
+                      bits = (bits << 8) | byte as u64;
+                  }
+                  bits
+              };
+              Some(if little { Self::dh_swap(bits, width) } else { bits })
+          }
+
+          fn dh_wr(&mut self, store: (ObjectId, bool), little: bool, start: usize, width: usize, bits: u64) -> bool {
+              let bits = if little { Self::dh_swap(bits, width) } else { bits };
+              if !store.1 {
+                  match self.heap.get_mut(store.0 as usize) {
+                      Some(HeapObject::Array { values, .. }) => Self::dh_buf_write(values, start, width, bits),
+                      _ => false,
+                  }
+              } else {
+                  let size = match self.object_field_int(store.0, "storesz") {
+                      Some(size) => size as usize,
+                      None => return false,
+                  };
+                  if start + width > size {
+                      return false;
+                  }
+                  let pages = self.dh_pages.entry(store.0).or_default();
+                  for k in 0..width {
+                      let at = start + k;
+                      let page = pages.entry(at >> 12).or_insert_with(|| vec![0u8; 4096]);
+                      page[at & 4095] = (bits >> (8 * (width - 1 - k))) as u8;
+                  }
+                  true
+              }
+          }
+
+          /// Make `to` a window onto the same store as `from`, `shift` elements of `from` further on (slice/duplicate/asXBuffer).
+          fn dh_share(&mut self, from: ObjectId, to: ObjectId, shift: i32) {
+              let class = match self.heap_object(from) {
+                  Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                  _ => return,
+              };
+              let base = self.object_field_int(from, "base").unwrap_or(0);
+              if let Some(src) = self.object_field_object(from, "src") {
+                  self.set_object_field(to, "src", Value::Object(src));
+                  self.set_object_field(to, "base", Value::Int(base + shift));
+              } else if let Some((owner, paged)) = self.dh_store_for(from) {
+                  let base = self.object_field_int(from, "base").unwrap_or(base);
+                  self.set_object_field(to, if paged { "store" } else { "arr" }, Value::Object(owner));
+                  self.set_object_field(to, "base", Value::Int(base + shift * Self::dh_elem_size(&class) as i32));
+              }
+              let little = self.object_field_int(from, "le").unwrap_or(0);
+              self.set_object_field(to, "le", Value::Int(little));
+          }
+
+          /// java.nio limit checks. This VM has no Java exceptions, so (like an uncaught exception) a violation aborts with its Java name.
+          fn dh_buffer_limit(&self, receiver: ObjectId, method_name: &str, args: &[Value]) -> Option<&'static str> {
+              let class = match self.heap_object(receiver) {
+                  Some(HeapObject::Instance { class_name, .. }) => class_name.as_str(),
+                  _ => return None,
+              };
+              let unit = match class {
+                  "Ljava/nio/ByteBuffer;" | "Ljava/nio/ShortBuffer;" | "Ljava/nio/CharBuffer;" | "Ljava/nio/IntBuffer;" | "Ljava/nio/FloatBuffer;" => {
+                      Self::dh_elem_size(class)
+                  }
+                  _ => return None,
+              };
+              let typed = class != "Ljava/nio/ByteBuffer;";
+              let put = method_name.starts_with("put");
+              let width = match (typed, method_name) {
+                  (_, "get") | (_, "put") => unit,
+                  (false, "getShort") | (false, "getChar") | (false, "putShort") | (false, "putChar") => 2,
+                  (false, "getInt") | (false, "getFloat") | (false, "putInt") | (false, "putFloat") => 4,
+                  (false, "getLong") | (false, "getDouble") | (false, "putLong") | (false, "putDouble") => 8,
+                  _ => return None,
+              };
+              let units = (width / unit) as i64;
+              let limit = self.object_field_int(receiver, "lim").unwrap_or(0) as i64;
+              let position = self.object_field_int(receiver, "pos").unwrap_or(0) as i64;
+              let violation = if put { "java.nio.BufferOverflowException" } else { "java.nio.BufferUnderflowException" };
+              if matches!(method_name, "get" | "put") {
+                  if let Some(Value::Object(other)) = args.get(1) {
+                      let count = if args.len() == 4 {
+                          int_arg(args, 3).ok()? as i64
+                      } else {
+                          match self.heap_object(*other) {
+                              Some(HeapObject::Array { values, .. }) => values.len() as i64,
+                              _ => return None,
+                          }
+                      };
+                      return if position + count > limit { Some(violation) } else { None };
+                  }
+              }
+              let absolute = if put { args.len() == 3 } else { args.len() == 2 };
+              if absolute {
+                  let index = int_arg(args, 1).ok()? as i64;
+                  return if index < 0 || index + units > limit { Some("java.lang.IndexOutOfBoundsException") } else { None };
+              }
+              if position + units > limit {
+                  Some(violation)
+              } else {
+                  None
+              }
+          }
+
+          fn dh_buffer_checked(&mut self, receiver: ObjectId, method_name: &str, args: &[Value]) -> Result<Option<Value>, VmError> {
+              if let Some(name) = self.dh_buffer_limit(receiver, method_name, args) {
+                  return Err(self.error(0, 0, format!("{name} in java.nio buffer {method_name} (position/limit exceeded)")));
+              }
+              Ok(self.dh_buffer(receiver, method_name, args))
+          }
+
+          fn dh_buffer(&mut self, receiver: ObjectId, method_name: &str, args: &[Value]) -> Option<Value> {
+              let class = match self.heap_object(receiver) {
+                  Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                  _ => return None,
+              };
+              let unit = match class.as_str() {
+                  "Ljava/nio/ByteBuffer;" | "Ljava/nio/ShortBuffer;" | "Ljava/nio/CharBuffer;" | "Ljava/nio/IntBuffer;" | "Ljava/nio/FloatBuffer;" => {
+                      Self::dh_elem_size(&class)
+                  }
+                  _ => return None,
+              };
+              let typed = class != "Ljava/nio/ByteBuffer;";
+              if method_name == "order" {
+                  if let Some(Value::Object(order)) = args.get(1) {
+                      let little = self.object_field_int(*order, "le").unwrap_or(0);
+                      self.set_object_field(receiver, "le", Value::Int(little));
+                      return Some(Value::Object(receiver));
+                  }
+                  let little = self.object_field_int(receiver, "le").unwrap_or(0) == 1;
+                  return Some(Value::Object(self.dh_byte_order(little)));
+              }
+              // kind: B byte, S short, C char, I int, F float, J long, D double
+              let (put, kind) = match (typed, method_name) {
+                  (_, "get") | (_, "put") => (
+                      method_name == "put",
+                      match class.as_str() {
+                          "Ljava/nio/ShortBuffer;" => 'S',
+                          "Ljava/nio/CharBuffer;" => 'C',
+                          "Ljava/nio/IntBuffer;" => 'I',
+                          "Ljava/nio/FloatBuffer;" => 'F',
+                          _ => 'B',
+                      },
+                  ),
+                  (false, "getShort") => (false, 'S'),
+                  (false, "getChar") => (false, 'C'),
+                  (false, "getInt") => (false, 'I'),
+                  (false, "getFloat") => (false, 'F'),
+                  (false, "getLong") => (false, 'J'),
+                  (false, "getDouble") => (false, 'D'),
+                  (false, "putShort") => (true, 'S'),
+                  (false, "putChar") => (true, 'C'),
+                  (false, "putInt") => (true, 'I'),
+                  (false, "putFloat") => (true, 'F'),
+                  (false, "putLong") => (true, 'J'),
+                  (false, "putDouble") => (true, 'D'),
+                  _ => return None,
+              };
+              let width = match kind {
+                  'B' => 1,
+                  'S' | 'C' => 2,
+                  'I' | 'F' => 4,
+                  _ => 8,
+              };
+              let base = self.object_field_int(receiver, "base").unwrap_or(0).max(0) as usize;
+              let position = self.object_field_int(receiver, "pos").unwrap_or(0).max(0) as usize;
+              let little = self.object_field_int(receiver, "le").unwrap_or(0) == 1;
+              let from_bits = |bits: u64| -> Value {
+                  match kind {
+                      'B' => Value::Int(bits as u8 as i8 as i32),
+                      'S' => Value::Int(bits as u16 as i16 as i32),
+                      'C' => Value::Int(bits as u16 as i32),
+                      'I' => Value::Int(bits as u32 as i32),
+                      'F' => Value::Float(f32::from_bits(bits as u32)),
+                      'J' => Value::Long(bits as i64),
+                      _ => Value::Double(f64::from_bits(bits)),
+                  }
+              };
+              let to_bits = |value: &Value| -> u64 {
+                  match value {
+                      Value::Int(v) => *v as i64 as u64,
+                      Value::Long(v) => *v as u64,
+                      Value::Float(v) => v.to_bits() as u64,
+                      Value::Double(v) => v.to_bits(),
+                      _ => 0,
+                  }
+              };
+              // a typed buffer over the caller's own typed array (FloatBuffer.wrap(float[]) ...): element access straight on that array
+              let source = if typed { self.object_field_object(receiver, "src") } else { None };
+              let store = if source.is_some() { None } else { Some(self.dh_store_for(receiver)?) };
+              let normalise = |value: Value| -> Value {
+                  match (kind, value) {
+                      ('S', Value::Int(v)) => Value::Int(v as i16 as i32),
+                      ('C', Value::Int(v)) => Value::Int(v as u16 as i32),
+                      (_, value) => value,
+                  }
+              };
+              // bulk transfer with an array: get(a) / get(a, off, len) / put(a) / put(a, off, len)
+              if matches!(method_name, "get" | "put") {
+                  if let Some(Value::Object(other)) = args.get(1) {
+                      let other = *other;
+                      let other_len = match self.heap_object(other) {
+                          Some(HeapObject::Array { values, .. }) => values.len(),
+                          _ => return None,
+                      };
+                      let (offset, count) = if args.len() == 4 {
+                          (int_arg(args, 2).ok()?.max(0) as usize, int_arg(args, 3).ok()?.max(0) as usize)
+                      } else {
+                          (0, other_len)
+                      };
+                      if offset.checked_add(count)? > other_len {
+                          return None;
+                      }
+                      if put {
+                          let incoming: Vec<Value> = match self.heap_object(other) {
+                              Some(HeapObject::Array { values, .. }) => values[offset..offset + count].to_vec(),
+                              _ => return None,
+                          };
+                          if let Some(source) = source {
+                              match self.heap.get_mut(source as usize) {
+                                  Some(HeapObject::Array { values, .. }) => {
+                                      let at = base + position;
+                                      if at + count > values.len() {
+                                          return None;
+                                      }
+                                      for (i, element) in incoming.into_iter().enumerate() {
+                                          values[at + i] = normalise(element);
+                                      }
+                                  }
+                                  _ => return None,
+                              }
+                          } else {
+                              let store = store?;
+                              for (i, element) in incoming.iter().enumerate() {
+                                  if !self.dh_wr(store, little, base + (position + i) * unit, width, to_bits(element)) {
+                                      return None;
+                                  }
+                              }
+                          }
+                      } else {
+                          let mut decoded = Vec::with_capacity(count);
+                          if let Some(source) = source {
+                              match self.heap_object(source) {
+                                  Some(HeapObject::Array { values, .. }) => {
+                                      decoded.extend_from_slice(values.get(base + position..base + position + count)?);
+                                  }
+                                  _ => return None,
+                              }
+                          } else {
+                              let store = store?;
+                              for i in 0..count {
+                                  decoded.push(from_bits(self.dh_rd(store, little, base + (position + i) * unit, width)?));
+                              }
+                          }
+                          match self.heap.get_mut(other as usize) {
+                              Some(HeapObject::Array { values, .. }) => values[offset..offset + count].clone_from_slice(&decoded),
+                              _ => return None,
+                          }
+                      }
+                      self.set_object_field(receiver, "pos", Value::Int((position + count) as i32));
+                      return Some(Value::Object(receiver));
+                  }
+              }
+              let absolute = if put { args.len() == 3 } else { args.len() == 2 };
+              let index = if absolute { int_arg(args, 1).ok()?.max(0) as usize } else { position };
+              let result = if let Some(source) = source {
+                  let at = base + index;
+                  if put {
+                      let value = normalise(args.get(if absolute { 2 } else { 1 })?.clone());
+                      match self.heap.get_mut(source as usize) {
+                          Some(HeapObject::Array { values, .. }) if at < values.len() => values[at] = value,
+                          _ => return None,
+                      }
+                      Value::Object(receiver)
+                  } else {
+                      match self.heap_object(source) {
+                          Some(HeapObject::Array { values, .. }) => values.get(at)?.clone(),
+                          _ => return None,
+                      }
+                  }
+              } else {
+                  let store = store?;
+                  let start = base + index * unit;
+                  if put {
+                      if !self.dh_wr(store, little, start, width, to_bits(args.get(if absolute { 2 } else { 1 })?)) {
+                          return None;
+                      }
+                      Value::Object(receiver)
+                  } else {
+                      from_bits(self.dh_rd(store, little, start, width)?)
+                  }
+              };
+              if !absolute {
+                  self.set_object_field(receiver, "pos", Value::Int((position + width / unit) as i32));
+              }
+              Some(result)
+          }
+
+      ''' + HELPER_ANCHOR
+
+      patch("src/vm.rs", [
+          (ENUM_OLD, ENUM_NEW),
+          (WRAP_OLD, WRAP_NEW),
+          (VIEW_OLD, VIEW_NEW),
+          (ASVIEW_OLD, ASVIEW_NEW),
+          (FIELD_OLD, FIELD_NEW),
+          (INIT_OLD, INIT_NEW),
+          (SGET_OLD, SGET_NEW),
+          (BO_OLD, BO_NEW),
+          (HELPER_ANCHOR, HELPER),
+      ], "DH_BYTEBUFFER")
       __DH_PY_BB__
-      python3 /tmp/bytebuffer_fix.py
+      python3 /tmp/bb_fix.py
 
-   - name: AssetManager InputStream.available() and single-byte read() (Bouncy Bill readFileBytes returned empty data)
+   - name: Java exceptions (try/catch tables, throw, move-exception, framework exceptions - Bouncy Bill AndroidStorage.propertyExists must see FileNotFoundException)
      run: |
       set -e
-      base64 -d <<'__DH_PY_AVAIL__' | xz -d > /tmp/assetavail_fix.py
-      /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4ApwA7hdABGIBMjiCin28HgENP04s5JjmEaT5rFWgR0jEfMnScRPBcR1pgf4cLW7A5sr
-      by6Is15Dv2Wvf68KVKio4z3V4mC2nHGDBXbZ/E8c0BEwfVyGprAeSOv9h7ZjDCXI5hkmxHj5H5ybsxTHXTLLv52WKAohlMABPc6h
-      Q+H6J7jsXwMdGLj29cGFDM34DTz0nGvOBsDNvGe8tbWfVE6YBXrjlgTCXopOFq5YzOW/yWSmlT+6zX0JCW20KoZiYDs3Rzos3QeD
-      IrfyS5418SM7g1VDXrQriQkaX8BmANebJsJZMYhogUuanMJ5c9vxDMr9MKSwBo0K82727fz5mmlL5I6CDUz8ofG9yXtOZ1zWLrNJ
-      B3vKE2wGGISkhguzaalem+091gesKU7tjpwsj94vm4Ya0DDP6/KQyPPop5bglacWDUCSC/mc5K1q0jfJdhAfOjbADXC37j9DIcWb
-      sfUepKN8H13kvPaG9tO2VhOvO3D9E8iUPHLS9dLuLK9KDxji0ErIIOVAns5t0MQ24aLHZUjH8n82FJwj7wZP5Wud2RkGK0DV8mAm
-      tfZY5cqtNtq+6jzKJA9jqNuOsMFCxlmTCkvrvQEuIwJ9y/vmKz3CsthOa6fFCoXXD4saR7XoXFRlpwKn9Q2qHMxdYmMir2eyQtGn
-      ufEURUq82R2S+EqiwP6+ZF+jt48GkBxvMdBRIxCI/Cqa1fRodXbYcATctyy04QqM8JOx1S6QkOQuhGRuKIE3w/itrg2RhOZtHaUA
-      mkUIY3XdRrel2J19lZVVRuoh2eOFleqq2xHcMTJU1x4EZZCeF09KHCQeq/hUQ5HnlG8uL20cqThcFOAdJQ32qxVdFKKit5tl99tl
-      g9GOfB2/fib/41OXEyIMlqgB84BrNuaEWQGm008n2HsIwnyJ5YFwlN/vIxau9cRRQjgjywqqhVAVOI9lp6fCnYBzthDaJdXOHqrw
-      sMcqk2Bgfv5MjLuP8K/bF5LCZND2D8rm+uxTvO4rF3cxDM/u9I1k7+03J4IKUX3num61ErM5Jbe0vp7lagVQ7eUKZ7GgI1eTJRxk
-      L3cQw6c0VVxHLXwOfiw7wm2/rp5xQkUdOt2P/eJxurLy8rteYmYZbqcm1RGPZQZzfTqDONW7ybQTNq2nWQik8rRAls78rA5xbOR/
-      T6afeLbfnheGOsJicsPTkUnRe9Pjbt7a50qlIukw2PmIb9vfxTVHHLXwy4E/T48ll73qsw8fP8mvRJp03vcJMXwPZxjwTDTJcdTP
-      BoPFZi2TwHEAqKvo2APiRi8AAdQH8RQAAJosL92xxGf7AgAAAAAEWVo=
-      __DH_PY_AVAIL__
-      python3 /tmp/assetavail_fix.py
+      cat > /tmp/exc_fix.py <<'__DH_PY_EXC__'
+      # Real Java exceptions. The VM used to ignore try/catch tables and `throw` aborted the whole launch, so code that relies on a thrown
+      # exception went down the wrong path (Bouncy Bill: AndroidStorage.propertyExists() = try { openFileInput(); return true } catch
+      # (Exception) { return false } always said "exists", then Configuration.loadConfiguration read an empty file -> getShort underflow).
+      # Now: dalvik.rs parses try_items + catch handlers; execute_code catches an Err that carries a Java exception (throw, framework
+      # exceptions such as FileNotFoundException / buffer overflow / IllegalArgumentException, and NullPointer / ArrayIndexOutOfBounds /
+      # Arithmetic raised by the interpreter itself), finds the covering handler by exception class (app or framework hierarchy, catch-all
+      # for finally; matched through the " in X->y" decoration the frames add to the error text), stores the exception for move-exception and resumes at the handler. An uncaught exception still ends the launch.
+      import sys
 
-   - name: Full java.io stream layer (asset streams, ByteArray streams, Reader and Writer family, mark and reset)
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:90]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+
+      # ---------------------------------------------------------------- dalvik.rs: try items
+      patch("src/dalvik.rs", [
+       ("""pub struct CodeItem {
+          pub registers_size: u16,
+          pub ins_size: u16,
+          pub outs_size: u16,
+          pub instructions: Vec<u16>,
+      }
+      """, """pub struct CodeItem {
+          pub registers_size: u16,
+          pub ins_size: u16,
+          pub outs_size: u16,
+          pub instructions: Vec<u16>,
+          pub tries: Vec<TryItem>, // DH_EXCEPTIONS
+      }
+
+      /// DH_EXCEPTIONS: one try range of a method and its catch handlers (type index, handler address); catch_all is the `finally`/catch-all.
+      #[derive(Debug, Clone, PartialEq, Eq)]
+      pub struct TryItem {
+          pub start: u32,
+          pub count: u16,
+          pub handlers: Vec<(u32, u32)>,
+          pub catch_all: Option<u32>,
+      }
+      """),
+       ("""    let _ = (tries_size, debug_off);
+          Ok(CodeItem {
+              registers_size,
+              ins_size,
+              outs_size,
+              instructions,
+          })""", """    let _ = debug_off;
+          let mut tries = Vec::new();
+          if tries_size > 0 {
+              // try_items follow the instructions (padded to 4 bytes), then the encoded catch handler list
+              let tries_offset = offset + 16 + insns_size * 2 + if insns_size % 2 == 1 { 2 } else { 0 };
+              let handlers_base = tries_offset + 8 * tries_size as usize;
+              for index in 0..tries_size as usize {
+                  let item = tries_offset + 8 * index;
+                  let start = reader.u32(item)?;
+                  let count = reader.u16(item + 4)?;
+                  let handler_offset = reader.u16(item + 6)? as usize;
+                  let mut cursor = handlers_base + handler_offset;
+                  // encoded_catch_handler: sleb128 size (negative = also a catch-all), size pairs (type, addr), optional catch-all addr
+                  let mut size = 0i32;
+                  let mut shift = 0;
+                  loop {
+                      let byte = *reader.bytes.get(cursor).context("DEX sleb128 truncated")?;
+                      cursor += 1;
+                      size |= i32::from(byte & 0x7f) << shift;
+                      shift += 7;
+                      if byte & 0x80 == 0 {
+                          if shift < 32 && byte & 0x40 != 0 {
+                              size |= -1i32 << shift;
+                          }
+                          break;
+                      }
+                  }
+                  let mut handlers = Vec::new();
+                  for _ in 0..size.unsigned_abs() {
+                      let type_index = reader.leb128(&mut cursor)?;
+                      let address = reader.leb128(&mut cursor)?;
+                      handlers.push((type_index, address));
+                  }
+                  let catch_all = if size <= 0 { Some(reader.leb128(&mut cursor)?) } else { None };
+                  tries.push(TryItem { start, count, handlers, catch_all });
+              }
+          }
+          Ok(CodeItem {
+              registers_size,
+              ins_size,
+              outs_size,
+              instructions,
+              tries,
+          })"""),
+      ], "DH_EXCEPTIONS")
+
+      # ---------------------------------------------------------------- vm.rs
+      s = open("src/vm.rs", encoding="utf-8").read()
+      if "DH_EXCEPTIONS" in s:
+          print("vm.rs already patched"); sys.exit(0)
+
+      # 1. split execute_code into a resumable interpreter loop + a catching driver
+      head_old = """        let mut pc = 0usize;
+              let mut pending_result = Value::Void;
+              while pc < code.instructions.len() {
+                  self.executed_steps += 1;"""
+      assert s.count(head_old) == 1
+      a = s.index("    fn execute_code(&mut self, code: &CodeItem, args: Vec<Value>) -> Result<Value, VmError> {")
+      h = s.index(head_old, a)
+      end_old = """                _ => return Err(self.error(pc, opcode, "opcode is not implemented by the VM")),
+                  }
+              }
+              Ok(Value::Void)
+          }
+      """
+      e = s.index(end_old, h)
+      loop_body = s[h + len("""        let mut pc = 0usize;
+              let mut pending_result = Value::Void;
+      """):e + len(end_old)]
+      driver = """        let mut pc = 0usize;
+              loop {
+                  match self.dh_execute_from(code, &mut registers, &mut pc) {
+                      Err(error) => match self.dh_find_handler(code, pc, &error) {
+                          Some(handler) => pc = handler,
+                          None => return Err(error),
+                      },
+                      other => return other,
+                  }
+              }
+          }
+
+          // DH_EXCEPTIONS: the interpreter loop of one frame. On Err, *pc_out is the instruction that failed so execute_code can resume at a
+          // catch handler with the same registers.
+          fn dh_execute_from(&mut self, code: &CodeItem, mut registers: &mut Vec<Value>, pc_out: &mut usize) -> Result<Value, VmError> {
+              let mut pc = *pc_out;
+              let mut pending_result = Value::Void;
+      """
+      loop_body = loop_body.replace("        while pc < code.instructions.len() {\n            self.executed_steps += 1;",
+                                    "        while pc < code.instructions.len() {\n            *pc_out = pc;\n            self.executed_steps += 1;", 1)
+      s = s[:h] + driver + loop_body + s[e + len(end_old):]
+
+      def rep(old, new):
+          global s
+          assert s.count(old) == 1, (s.count(old), old[:80])
+          s = s.replace(old, new, 1)
+
+      # 2. throw
+      rep("""                0x27 => {
+                          let thrown = match registers.get(((instruction >> 8) & 0xff) as usize) {
+                              Some(Value::Object(id)) => match self.heap_object(*id) {
+                                  Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                                  _ => "object".to_owned(),
+                              },
+                              _ => "null".to_owned(),
+                          };
+                          return Err(self.error(
+                              pc,
+                              opcode,
+                              format!("throw {thrown} (exception handling is not implemented)"),
+                          ));
+                      }""", """                0x27 => {
+                          // DH_EXCEPTIONS: throw vAA
+                          return Err(match registers.get(((instruction >> 8) & 0xff) as usize) {
+                              Some(Value::Object(id)) => {
+                                  let id = *id;
+                                  self.dh_throw_object(id, pc, opcode)
+                              }
+                              _ => self.dh_throw("Ljava/lang/NullPointerException;", "throw null"),
+                          });
+                      }""")
+      # 3. move-exception
+      rep("""                0x0d => {
+                          let dest = ((instruction >> 8) & 0xff) as usize;
+                          let value = match pending_result.clone() {
+                              Value::Long(value) => Value::Int((value >> 32) as i32),
+                              Value::Double(value) => Value::Int(value.to_bits() as u32 as i32),
+                              value => value,
+                          };""", """                0x0d => {
+                          let dest = ((instruction >> 8) & 0xff) as usize;
+                          let value = match self.dh_caught.take() {
+                              Some(exception) => Value::Object(exception), // DH_EXCEPTIONS: move-exception
+                              None => match pending_result.clone() {
+                                  Value::Long(value) => Value::Int((value >> 32) as i32),
+                                  Value::Double(value) => Value::Int(value.to_bits() as u32 as i32),
+                                  value => value,
+                              },
+                          };""")
+      # 4. fields
+      rep("    canvas_stack: Vec<CanvasState>,\n", "    dh_exception: Option<(ObjectId, String)>, // DH_EXCEPTIONS: the exception carried by the Err now propagating (matched by message)\n    dh_caught: Option<ObjectId>, // DH_EXCEPTIONS: handed to move-exception\n    canvas_stack: Vec<CanvasState>,\n")
+      rep("            canvas_stack: Vec::new(),\n", "            dh_exception: None,\n            dh_caught: None,\n            canvas_stack: Vec::new(),\n")
+
+      # 5. helpers
+      helpers = '''    // DH_EXCEPTIONS: Java exceptions -----------------------------------------------------------------------------------------
+          fn dh_exception_super(class: &str) -> Option<&'static str> {
+              Some(match class {
+                  "Ljava/lang/Throwable;" => "Ljava/lang/Object;",
+                  "Ljava/lang/Exception;" | "Ljava/lang/Error;" => "Ljava/lang/Throwable;",
+                  "Ljava/lang/RuntimeException;"
+                  | "Ljava/io/IOException;"
+                  | "Ljava/lang/InterruptedException;"
+                  | "Ljava/lang/ClassNotFoundException;"
+                  | "Ljava/lang/CloneNotSupportedException;"
+                  | "Ljava/lang/InstantiationException;"
+                  | "Ljava/lang/IllegalAccessException;"
+                  | "Ljava/lang/NoSuchMethodException;"
+                  | "Ljava/lang/NoSuchFieldException;"
+                  | "Ljava/util/concurrent/TimeoutException;"
+                  | "Ljava/util/concurrent/ExecutionException;"
+                  | "Ljava/security/GeneralSecurityException;"
+                  | "Ljava/net/URISyntaxException;"
+                  | "Ljava/text/ParseException;"
+                  | "Ljava/lang/ReflectiveOperationException;" => match class {
+                      "Ljava/lang/ClassNotFoundException;"
+                      | "Ljava/lang/InstantiationException;"
+                      | "Ljava/lang/IllegalAccessException;"
+                      | "Ljava/lang/NoSuchMethodException;"
+                      | "Ljava/lang/NoSuchFieldException;" => "Ljava/lang/ReflectiveOperationException;",
+                      "Ljava/lang/ReflectiveOperationException;" => "Ljava/lang/Exception;",
+                      _ => "Ljava/lang/Exception;",
+                  },
+                  "Ljava/io/FileNotFoundException;"
+                  | "Ljava/io/EOFException;"
+                  | "Ljava/io/UnsupportedEncodingException;"
+                  | "Ljava/net/MalformedURLException;"
+                  | "Ljava/net/SocketException;"
+                  | "Ljava/net/UnknownHostException;"
+                  | "Ljava/io/UTFDataFormatException;" => "Ljava/io/IOException;",
+                  "Ljava/lang/NullPointerException;"
+                  | "Ljava/lang/IllegalArgumentException;"
+                  | "Ljava/lang/IllegalStateException;"
+                  | "Ljava/lang/IndexOutOfBoundsException;"
+                  | "Ljava/lang/ArithmeticException;"
+                  | "Ljava/lang/ClassCastException;"
+                  | "Ljava/lang/NegativeArraySizeException;"
+                  | "Ljava/lang/UnsupportedOperationException;"
+                  | "Ljava/lang/ArrayStoreException;"
+                  | "Ljava/lang/SecurityException;"
+                  | "Ljava/lang/IllegalMonitorStateException;"
+                  | "Ljava/util/ConcurrentModificationException;"
+                  | "Ljava/util/NoSuchElementException;"
+                  | "Ljava/nio/BufferOverflowException;"
+                  | "Ljava/nio/BufferUnderflowException;" => "Ljava/lang/RuntimeException;",
+                  "Ljava/lang/NumberFormatException;" => "Ljava/lang/IllegalArgumentException;",
+                  "Ljava/lang/ArrayIndexOutOfBoundsException;" | "Ljava/lang/StringIndexOutOfBoundsException;" => {
+                      "Ljava/lang/IndexOutOfBoundsException;"
+                  }
+                  "Ljava/util/InputMismatchException;" => "Ljava/util/NoSuchElementException;",
+                  "Ljava/lang/OutOfMemoryError;" | "Ljava/lang/StackOverflowError;" | "Ljava/lang/AssertionError;" | "Ljava/lang/LinkageError;" => {
+                      match class {
+                          "Ljava/lang/StackOverflowError;" => "Ljava/lang/VirtualMachineError;",
+                          "Ljava/lang/OutOfMemoryError;" => "Ljava/lang/VirtualMachineError;",
+                          _ => "Ljava/lang/Error;",
+                      }
+                  }
+                  "Ljava/lang/VirtualMachineError;" => "Ljava/lang/Error;",
+                  _ => return None,
+              })
+          }
+
+          /// Is exception class `class` the same as, or a subclass of, `handler` (app classes via the dex, JDK ones via the table above)?
+          fn dh_exception_is(&self, class: &str, handler: &str) -> bool {
+              let mut current = class.to_owned();
+              for _ in 0..32 {
+                  if current == handler {
+                      return true;
+                  }
+                  let next = match self.dex.find_class(&current) {
+                      Some(def) => def.super_class.clone(),
+                      None => Self::dh_exception_super(&current).map(str::to_owned),
+                  };
+                  match next {
+                      Some(next) => current = next,
+                      None => return false,
+                  }
+              }
+              false
+          }
+
+          fn dh_exception_text(&self, class: &str, detail: &str) -> String {
+              let name = class.trim_start_matches('L').trim_end_matches(';').replace('/', ".");
+              if detail.is_empty() {
+                  name
+              } else {
+                  format!("{name}: {detail}")
+              }
+          }
+
+          /// A new exception raised by the framework: allocate it and return the Err that carries it up the Java stack.
+          fn dh_throw(&mut self, class: &str, detail: &str) -> VmError {
+              let id = self.alloc_instance(class);
+              let message = self.alloc_string(detail.to_owned());
+              self.set_object_field(id, "message", Value::Object(message));
+              let text = self.dh_exception_text(class, detail);
+              let error = self.error(0, 0, text.clone());
+              self.dh_exception = Some((id, text));
+              error
+          }
+
+          /// `throw` of an existing exception object.
+          fn dh_throw_object(&mut self, id: ObjectId, pc: usize, opcode: u8) -> VmError {
+              let class = match self.heap_object(id) {
+                  Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                  _ => "Ljava/lang/Throwable;".to_owned(),
+              };
+              let detail = self.object_field_string(id, "message").unwrap_or_default();
+              let text = self.dh_exception_text(&class, &detail);
+              self.dh_exception = Some((id, text.clone()));
+              self.error(pc, opcode, text)
+          }
+
+          /// The exception class the interpreter's own failures correspond to (None = a VM limitation, stays fatal).
+          fn dh_internal_exception(message: &str) -> Option<(&'static str, &'static str)> {
+              if message.contains("null object reference") {
+                  Some(("Ljava/lang/NullPointerException;", "null object reference"))
+              } else if message.contains("array index out of bounds") {
+                  Some(("Ljava/lang/ArrayIndexOutOfBoundsException;", "array index out of bounds"))
+              } else if message.contains("division by zero") {
+                  Some(("Ljava/lang/ArithmeticException;", "divide by zero"))
+              } else if message.contains("maximum call depth exceeded") {
+                  Some(("Ljava/lang/StackOverflowError;", ""))
+              } else {
+                  None
+              }
+          }
+
+          /// A catch handler of `code` covering `pc` that accepts the exception carried by `error`; on success the exception is queued for
+          /// move-exception and the handler address is returned.
+          fn dh_find_handler(&mut self, code: &CodeItem, pc: usize, error: &VmError) -> Option<usize> {
+              let item = code
+                  .tries
+                  .iter()
+                  .find(|item| pc >= item.start as usize && pc < item.start as usize + item.count as usize)?;
+              let carried = match &self.dh_exception {
+                  // frames decorate the message (" in Cls->method", "while dispatching ..."), so match by prefix
+                  Some((id, text)) if error.message.starts_with(text.as_str()) => Some(*id),
+                  _ => None,
+              };
+              let (class, detail) = match carried {
+                  Some(id) => (
+                      match self.heap_object(id) {
+                          Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                          _ => return None,
+                      },
+                      String::new(),
+                  ),
+                  None => {
+                      let (class, detail) = Self::dh_internal_exception(&error.message)?;
+                      (class.to_owned(), detail.to_owned())
+                  }
+              };
+              let mut address = None;
+              for (type_index, handler) in &item.handlers {
+                  if let Some(handler_type) = self.dex.types.get(*type_index as usize) {
+                      if self.dh_exception_is(&class, handler_type) {
+                          address = Some(*handler as usize);
+                          break;
+                      }
+                  }
+              }
+              let address = address.or(item.catch_all.map(|handler| handler as usize))?;
+              let exception = match carried {
+                  Some(id) => id,
+                  None => {
+                      let id = self.alloc_instance(class.as_str());
+                      let message = self.alloc_string(detail);
+                      self.set_object_field(id, "message", Value::Object(message));
+                      id
+                  }
+              };
+              self.dh_exception = None;
+              self.dh_caught = Some(exception);
+              Some(address)
+          }
+
+      '''
+      rep("    fn execute_code(&mut self, code: &CodeItem, args: Vec<Value>) -> Result<Value, VmError> {", helpers + "    fn execute_code(&mut self, code: &CodeItem, args: Vec<Value>) -> Result<Value, VmError> {")
+
+      # 6. Throwable methods (constructors keep the message; getMessage/toString/getCause/printStackTrace ...)
+      vib = '        if class_name == "Landroid/os/Vibrator;" {'
+      rep(vib, '''        // DH_EXCEPTIONS: java.lang.Throwable and its JDK subclasses keep their detail message and cause
+              if class_name == "Ljava/lang/Throwable;" || Self::dh_exception_super(class_name).is_some() {
+                  if let Some(Value::Object(this)) = args.first().cloned() {
+                      match method_name {
+                          "<init>" => {
+                              for value in args.iter().skip(1) {
+                                  match value {
+                                      Value::String(_) => {
+                                          let text = self.string_arg(args, 1).unwrap_or_default();
+                                          let message = self.alloc_string(text);
+                                          self.set_object_field(this, "message", Value::Object(message));
+                                      }
+                                      Value::Object(other) => {
+                                          // Some(Some(text)) = String detail, Some(None) = a cause (another Throwable)
+                                          let kind = match self.heap_object(*other) {
+                                              Some(HeapObject::String(text)) => Some(Some(text.clone())),
+                                              Some(HeapObject::Instance { .. }) => Some(None),
+                                              _ => None,
+                                          };
+                                          match kind {
+                                              Some(Some(text)) => {
+                                                  let message = self.alloc_string(text);
+                                                  self.set_object_field(this, "message", Value::Object(message));
+                                              }
+                                              Some(None) => {
+                                                  self.set_object_field(this, "cause", Value::Object(*other));
+                                                  if self.object_field_object(this, "message").is_none() {
+                                                      let text = self.dh_throwable_text(*other);
+                                                      let message = self.alloc_string(text);
+                                                      self.set_object_field(this, "message", Value::Object(message));
+                                                  }
+                                              }
+                                              None => {}
+                                          }
+                                      }
+                                      _ => {}
+                                  }
+                              }
+                              return Ok(Value::Void);
+                          }
+                          "getMessage" | "getLocalizedMessage" => {
+                              return Ok(match self.object_field_object(this, "message") {
+                                  Some(message) => Value::Object(message),
+                                  None => Value::Null,
+                              })
+                          }
+                          "getCause" => {
+                              return Ok(match self.object_field_object(this, "cause") {
+                                  Some(cause) => Value::Object(cause),
+                                  None => Value::Null,
+                              })
+                          }
+                          "initCause" => {
+                              if let Some(Value::Object(cause)) = args.get(1) {
+                                  self.set_object_field(this, "cause", Value::Object(*cause));
+                              }
+                              return Ok(Value::Object(this));
+                          }
+                          "toString" => {
+                              let text = self.dh_throwable_text(this);
+                              return Ok(Value::Object(self.alloc_string(text)));
+                          }
+                          "printStackTrace" => {
+                              let text = self.dh_throwable_text(this);
+                              crate::dhlog::log(&format!("printStackTrace: {text}"));
+                              return Ok(Value::Void);
+                          }
+                          "fillInStackTrace" => return Ok(Value::Object(this)),
+                          _ => {}
+                      }
+                  }
+              }
+      ''' + vib)
+      rep("    fn dh_exception_text(&self, class: &str, detail: &str) -> String {", '''    fn dh_throwable_text(&self, id: ObjectId) -> String {
+              let class = match self.heap_object(id) {
+                  Some(HeapObject::Instance { class_name, .. }) => class_name.clone(),
+                  _ => "Ljava/lang/Throwable;".to_owned(),
+              };
+              let detail = self.object_field_string(id, "message").unwrap_or_default();
+              self.dh_exception_text(&class, &detail)
+          }
+
+          fn dh_exception_text(&self, class: &str, detail: &str) -> String {''')
+
+      # 7. framework throw sites
+      rep('''        if class_name == "Landroid/content/Context;" || class_name.starts_with("Landroid/app/") {
+                  if let Some(value) = self.context_directory(method_name, args) {
+                      return Ok(value);
+                  }
+              }''', '''        if method_name == "openFileInput" && (class_name == "Landroid/content/Context;" || class_name.starts_with("Landroid/app/")) {
+                  // DH_EXCEPTIONS: Context.openFileInput throws FileNotFoundException for a private file that was never written
+                  let name = self.string_arg(args, 1).unwrap_or_default();
+                  let package = self.framework.package_name.clone();
+                  let path = format!("/data/data/{package}/files/{name}");
+                  if !self.framework.files.contains_key(&path) {
+                      return Err(self.dh_throw("Ljava/io/FileNotFoundException;", &format!("{path} (No such file or directory)")));
+                  }
+              }
+              if class_name == "Landroid/content/Context;" || class_name.starts_with("Landroid/app/") {
+                  if let Some(value) = self.context_directory(method_name, args) {
+                      return Ok(value);
+                  }
+              }''')
+      # java.nio limit violations are real exceptions now
+      rep('''            return Err(self.error(0, 0, format!("{name} in java.nio buffer {method_name} (position/limit exceeded)")));''',
+          '''            let class = format!("L{};", name.replace('.', "/"));
+                  return Err(self.dh_throw(&class, ""));''')
+      # Enum.valueOf
+      rep('''                        return Err(self.error(0, 0, format!("No enum constant {descriptor}.{wanted}")));''',
+          '''                        let readable = descriptor.trim_start_matches('L').trim_end_matches(';').replace('/', ".");
+                              return Err(self.dh_throw("Ljava/lang/IllegalArgumentException;", &format!("No enum constant {readable}.{wanted}")));''')
+      # Integer/Long/Float/Double.parseXxx failures are real NumberFormatExceptions
+      assert s.count("self.error(0, 0, bad())") == 4, s.count("self.error(0, 0, bad())")
+      s = s.replace("self.error(0, 0, bad())", "self.dh_throw(\"Ljava/lang/NumberFormatException;\", &format!(\"For input string: \\\"{}\\\"\", text))")
+      open("src/vm.rs", "w", encoding="utf-8").write(s)
+      print("vm.rs patched")
+      __DH_PY_EXC__
+      python3 /tmp/exc_fix.py
+
+   - name: Asset InputStream.available()/read() (game data files were read as empty)
      run: |
       set -e
-      base64 -d <<'__DH_PY_STREAMS__' | xz -d > /tmp/streams_fix.py
-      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
-      __DH_PY_STREAMS__
-      python3 /tmp/streams_fix.py
-
-   - name: GZIP and Zip streams (GZIPInputStream, GZIPOutputStream, ZipFile, ZipEntry, ZipInputStream, ZipOutputStream)
+      cat > /tmp/as_fix.py <<'__DH_PY_AS__'
+      # Asset InputStream.available()/read()/markSupported: AssetManager.open streams only handled skip/read(byte[])/close; available() fell into the
+      # empty java.io stub (0), so readFileBytes allocated byte[0] and every game data file (Variables.loadArrays, ResourceManager.loadStrings) was empty.
+      import sys
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:80]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+      patch("src/vm.rs", [
+      ('matches!(method_name, "skip" | "read" | "close") {\n            if let Some(Value::Object(stream)) = args.first() {',
+       'matches!(method_name, "skip" | "read" | "close" | "available" | "markSupported") { // DH_ASSETAVAIL\n            if let Some(Value::Object(stream)) = args.first() {'),
+      ('''                    let pos = self.object_field_int(stream, "dh_pos").unwrap_or(0).max(0) as usize;
+                          if method_name == "skip" {''',
+      '''                    let pos = self.object_field_int(stream, "dh_pos").unwrap_or(0).max(0) as usize;
+                          if method_name == "markSupported" {
+                              return Ok(Value::Int(0));
+                          }
+                          if method_name == "available" || (method_name == "read" && args.len() == 1) {
+                              let data = self.framework.assets.as_ref().and_then(|a| a.read(&name)).unwrap_or_default();
+                              if method_name == "available" {
+                                  return Ok(Value::Int(data.len().saturating_sub(pos) as i32));
+                              }
+                              if pos >= data.len() {
+                                  return Ok(Value::Int(-1));
+                              }
+                              self.set_object_field(stream, "dh_pos", Value::Int((pos + 1) as i32));
+                              return Ok(Value::Int(data[pos] as i32));
+                          }
+                          if method_name == "skip" {'''),
+      ], "DH_ASSETAVAIL")
+      __DH_PY_AS__
+      python3 /tmp/as_fix.py
+   - name: ActivityManager.getMemoryInfo and PackageManager.getInstallerPackageName
      run: |
       set -e
-      base64 -d <<'__DH_PY_ZIPGZ__' | xz -d > /tmp/zipgz_fix.py
-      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
-      __DH_PY_ZIPGZ__
-      python3 /tmp/zipgz_fix.py
+      cat > /tmp/am_fix.py <<'__DH_PY_AM__'
+      # ActivityManager.getMemoryInfo (real values into MemoryInfo.availMem/threshold/lowMemory) and PackageManager.getInstallerPackageName (null = sideloaded).
+      # Both used to fall into the generic android.app/Context "return Void" branch, so the game saw availMem == 0 (and a Void instead of null).
+      import sys
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:80]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+      patch("src/vm.rs", [
+      ('''                "hasSystemFeature" => Ok(Value::Int(0)),''',
+      '''                "getInstallerPackageName" => Ok(Value::Null), // DH_MEMINFO
+                      "hasSystemFeature" => Ok(Value::Int(0)),'''),
+      ('''        if class_name == "Landroid/content/pm/PackageManager;" {
+                  return match method_name {
+                      "getPackageInfo" => {''',
+      '''        if method_name == "getMemoryInfo" && (class_name == "Landroid/app/ActivityManager;" || class_name == "Landroid/content/Context;") {
+                  if let Some(Value::Object(info)) = args.get(1) {
+                      let info = *info;
+                      self.set_object_field(info, "Landroid/app/ActivityManager$MemoryInfo;->availMem:J", Value::Long(256 * 1024 * 1024));
+                      self.set_object_field(info, "Landroid/app/ActivityManager$MemoryInfo;->threshold:J", Value::Long(24 * 1024 * 1024));
+                      self.set_object_field(info, "Landroid/app/ActivityManager$MemoryInfo;->lowMemory:Z", Value::Int(0));
+                      self.set_object_field(info, "availMem", Value::Long(256 * 1024 * 1024));
+                      self.set_object_field(info, "threshold", Value::Long(24 * 1024 * 1024));
+                      self.set_object_field(info, "lowMemory", Value::Int(0));
+                  }
+                  return Ok(Value::Void);
+              }
+              if class_name == "Landroid/content/pm/PackageManager;" {
+                  return match method_name {
+                      "getPackageInfo" => {'''),
+      ], "DH_MEMINFO")
+      __DH_PY_AM__
+      python3 /tmp/am_fix.py
 
-   - name: AsyncTask runs inline and AudioTrack is a paced silent sink (Bouncy Bill PlayscapeSdk and SampleMixer)
+   - name: java.util.Calendar / GregorianCalendar (real date math, UTC)
      run: |
       set -e
-      base64 -d <<'__DH_PY_AA__' | xz -d > /tmp/asyncaudio_fix.py
-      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
-      __DH_PY_AA__
-      python3 /tmp/asyncaudio_fix.py
+      cat > /tmp/cal_fix.py <<'__DH_PY_CAL__'
+      # java.util.Calendar / GregorianCalendar (UTC, same zone as the emulated TimeZone). Bouncy Bill's Indicators.getCalendar* (used by the Lua scripts)
+      # and AndroidFacebook.parseAge call them; nothing implemented them. State: epoch millis in field "time" (like java.util.Date).
+      import sys
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:80]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+      CODE = r'''        // DH_CALENDAR
+              if matches!(class_name, "Ljava/util/Calendar;" | "Ljava/util/GregorianCalendar;") {
+                  fn civil(ms: i64) -> (i64, i64, i64, i64, i64, i64, i64, i64) {
+                      let days = ms.div_euclid(86_400_000);
+                      let rem = ms.rem_euclid(86_400_000);
+                      let z = days + 719_468;
+                      let era = z.div_euclid(146_097);
+                      let doe = z.rem_euclid(146_097);
+                      let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+                      let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+                      let mp = (5 * doy + 2) / 153;
+                      let d = doy - (153 * mp + 2) / 5 + 1;
+                      let m = if mp < 10 { mp + 3 } else { mp - 9 };
+                      let y = yoe + era * 400 + i64::from(m <= 2);
+                      (y, m, d, rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60, rem % 1000, days)
+                  }
+                  fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+                      let y = y - i64::from(m <= 2);
+                      let era = y.div_euclid(400);
+                      let yoe = y.rem_euclid(400);
+                      let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+                      era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+                  }
+                  fn leap(y: i64) -> bool { (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 }
+                  // compose from (year, month0 any, day, h, mi, s, ms); month overflow is normalised like lenient Calendar
+                  fn compose(y: i64, mon0: i64, d: i64, h: i64, mi: i64, s: i64, ms: i64) -> i64 {
+                      let y = y + mon0.div_euclid(12);
+                      let m = mon0.rem_euclid(12) + 1;
+                      (days_from_civil(y, m, 1) + d - 1) * 86_400_000 + h * 3_600_000 + mi * 60_000 + s * 1000 + ms
+                  }
+                  let read_time = |vm: &Self, id: ObjectId| -> i64 {
+                      match vm.heap_object(id) {
+                          Some(HeapObject::Instance { fields, .. }) => match fields.get("time") {
+                              Some(Value::Long(value)) => *value,
+                              _ => 0,
+                          },
+                          _ => 0,
+                      }
+                  };
+                  let long_at = |i: usize| -> Option<i64> {
+                      match args.get(i) { Some(Value::Long(v)) => Some(*v), Some(Value::Int(v)) => Some(i64::from(*v)), _ => None }
+                  };
+                  match method_name {
+                      "getInstance" => {
+                          let now = self.virtual_now_ms();
+                          let cal = self.alloc_instance("Ljava/util/GregorianCalendar;");
+                          self.set_object_field(cal, "time", Value::Long(now));
+                          return Ok(Value::Object(cal));
+                      }
+                      "<init>" => {
+                          let receiver = object_arg(args, 0)?;
+                          let time = if args.len() >= 4 {
+                              compose(long_at(1).unwrap_or(1970), long_at(2).unwrap_or(0), long_at(3).unwrap_or(1),
+                                      long_at(4).unwrap_or(0), long_at(5).unwrap_or(0), long_at(6).unwrap_or(0), 0)
+                          } else {
+                              self.virtual_now_ms()
+                          };
+                          self.set_object_field(receiver, "time", Value::Long(time));
+                          return Ok(Value::Void);
+                      }
+                      "getTimeInMillis" => {
+                          let receiver = object_arg(args, 0)?;
+                          return Ok(Value::Long(read_time(&*self, receiver)));
+                      }
+                      "setTimeInMillis" => {
+                          let receiver = object_arg(args, 0)?;
+                          self.set_object_field(receiver, "time", Value::Long(long_at(1).unwrap_or(0)));
+                          return Ok(Value::Void);
+                      }
+                      "getTime" => {
+                          let receiver = object_arg(args, 0)?;
+                          let time = read_time(&*self, receiver);
+                          let date = self.alloc_instance("Ljava/util/Date;");
+                          self.set_object_field(date, "time", Value::Long(time));
+                          return Ok(Value::Object(date));
+                      }
+                      "setTime" => {
+                          let receiver = object_arg(args, 0)?;
+                          let other = object_arg(args, 1)?;
+                          let time = read_time(&*self, other);
+                          self.set_object_field(receiver, "time", Value::Long(time));
+                          return Ok(Value::Void);
+                      }
+                      "get" | "getActualMaximum" | "getActualMinimum" => {
+                          let receiver = object_arg(args, 0)?;
+                          let field = int_arg(args, 1)?;
+                          let (y, m, d, h, mi, s, ms, days) = civil(read_time(&*self, receiver));
+                          if method_name != "get" {
+                              let mdays = [31, if leap(y) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+                              let value = match (method_name, field) {
+                                  ("getActualMaximum", 5) => mdays[(m - 1) as usize],
+                                  ("getActualMaximum", 6) => if leap(y) { 366 } else { 365 },
+                                  ("getActualMaximum", 2) => 11,
+                                  ("getActualMaximum", 7) => 7,
+                                  ("getActualMaximum", 11) => 23,
+                                  ("getActualMaximum", 12) | ("getActualMaximum", 13) => 59,
+                                  ("getActualMaximum", 14) => 999,
+                                  ("getActualMinimum", 5) | ("getActualMinimum", 6) | ("getActualMinimum", 7) | ("getActualMinimum", 1) => 1,
+                                  _ => 0,
+                              };
+                              return Ok(Value::Int(value as i32));
+                          }
+                          let value = match field {
+                              1 => y,
+                              2 => m - 1,
+                              5 => d,
+                              6 => days - days_from_civil(y, 1, 1) + 1,
+                              7 => (days + 4).rem_euclid(7) + 1, // 1970-01-01 was a Thursday (5); SUNDAY = 1
+                              9 => i64::from(h >= 12),
+                              10 => h % 12,
+                              11 => h,
+                              12 => mi,
+                              13 => s,
+                              14 => ms,
+                              3 => (days - days_from_civil(y, 1, 1)) / 7 + 1,
+                              4 => (d - 1) / 7 + 1,
+                              8 => (d - 1) / 7 + 1,
+                              15 | 16 => 0,
+                              _ => 0,
+                          };
+                          return Ok(Value::Int(value as i32));
+                      }
+                      "set" => {
+                          let receiver = object_arg(args, 0)?;
+                          let (mut y, mut m, mut d, mut h, mut mi, mut s, mut ms, _) = civil(read_time(&*self, receiver));
+                          m -= 1;
+                          if args.len() == 3 {
+                              let v = long_at(2).unwrap_or(0);
+                              match int_arg(args, 1)? {
+                                  1 => y = v, 2 => m = v, 5 => d = v, 11 => h = v, 10 => h = v + if h >= 12 { 12 } else { 0 },
+                                  12 => mi = v, 13 => s = v, 14 => ms = v, 9 => h = h % 12 + if v == 1 { 12 } else { 0 },
+                                  _ => {}
+                              }
+                          } else {
+                              y = long_at(1).unwrap_or(y); m = long_at(2).unwrap_or(m); d = long_at(3).unwrap_or(d);
+                              if args.len() > 4 { h = long_at(4).unwrap_or(h); mi = long_at(5).unwrap_or(mi); }
+                              if args.len() > 6 { s = long_at(6).unwrap_or(s); }
+                          }
+                          self.set_object_field(receiver, "time", Value::Long(compose(y, m, d, h, mi, s, ms)));
+                          return Ok(Value::Void);
+                      }
+                      "add" | "roll" => {
+                          let receiver = object_arg(args, 0)?;
+                          let field = int_arg(args, 1)?;
+                          let amount = long_at(2).unwrap_or(0);
+                          let time = read_time(&*self, receiver);
+                          let (y, m, d, h, mi, s, ms, _) = civil(time);
+                          let next = match field {
+                              1 => compose(y + amount, m - 1, d.min(if m == 2 && !leap(y + amount) { 28 } else { d }), h, mi, s, ms),
+                              2 => {
+                                  let target_m0 = (m - 1) + amount;
+                                  let ty = y + target_m0.div_euclid(12);
+                                  let tm = target_m0.rem_euclid(12);
+                                  let mdays = [31, if leap(ty) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][tm as usize];
+                                  compose(y, target_m0, d.min(mdays), h, mi, s, ms)
+                              }
+                              3 | 4 => time + amount * 7 * 86_400_000,
+                              5 | 6 | 7 | 8 => time + amount * 86_400_000,
+                              9 => time + amount * 12 * 3_600_000,
+                              10 | 11 => time + amount * 3_600_000,
+                              12 => time + amount * 60_000,
+                              13 => time + amount * 1000,
+                              14 => time + amount,
+                              _ => time,
+                          };
+                          self.set_object_field(receiver, "time", Value::Long(next));
+                          return Ok(Value::Void);
+                      }
+                      "before" | "after" | "compareTo" | "equals" => {
+                          let receiver = object_arg(args, 0)?;
+                          let other = object_arg(args, 1)?;
+                          let order = read_time(&*self, receiver).cmp(&read_time(&*self, other));
+                          return Ok(Value::Int(match method_name {
+                              "before" => i32::from(order == std::cmp::Ordering::Less),
+                              "after" => i32::from(order == std::cmp::Ordering::Greater),
+                              "equals" => i32::from(order == std::cmp::Ordering::Equal),
+                              _ => order as i32,
+                          }));
+                      }
+                      "getTimeZone" => return Ok(Value::Object(self.alloc_instance("Ljava/util/TimeZone;"))),
+                      "setTimeZone" | "setLenient" | "clear" | "setFirstDayOfWeek" => return Ok(Value::Void),
+                      "getFirstDayOfWeek" => return Ok(Value::Int(1)),
+                      "isLeapYear" => return Ok(Value::Int(i32::from(leap(int_arg(args, 1)? as i64)))),
+                      _ => {}
+                  }
+              }
+      '''
+      patch("src/vm.rs", [('        if class_name == "Landroid/os/Vibrator;" {', CODE + '        if class_name == "Landroid/os/Vibrator;" {')], "DH_CALENDAR")
+      __DH_PY_CAL__
+      python3 /tmp/cal_fix.py
+
+   - name: android.media.AudioTrack (real PCM sink) + android.os.AsyncTask
+     run: |
+      set -e
+      cat > /tmp/au_fix.py <<'__DH_PY_AU__'
+      # android.media.AudioTrack (real PCM sink + iOS pull) and android.os.AsyncTask (execute -> onPreExecute / doInBackground / onPostExecute).
+      # Bouncy Bill: SampleMixer.<init> calls AudioTrack.getMinBufferSize/new AudioTrack; PlayscapeSdk$SdkLifecycleListener$7 extends AsyncTask.
+      import sys
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:80]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+      AUDIO = r'''
+      // DH_AUDIOTRACK: android.media.AudioTrack as a real PCM sink. Tracks live in a global table so the iOS audio thread can pull mixed
+      // samples (donuthle_audio_pull) while the VM thread writes. Playback position advances with consumption by the output when the output is
+      // pulling, otherwise with the wall clock, so apps that pace themselves on getPlaybackHeadPosition behave the same either way.
+      pub mod track {
+          use std::collections::{HashMap, VecDeque};
+          use std::sync::atomic::{AtomicU32, Ordering};
+          use std::sync::Mutex;
+          use std::time::{Duration, Instant};
+
+          pub struct Track {
+              pub rate: u32,
+              pub channels: u32,
+              pub pcm: VecDeque<i16>, // interleaved, not yet played
+              pub played: i64,        // frames played so far (playback head)
+              pub frac: f64,          // fractional read position inside the front frame (output pulling)
+              pub state: i32,         // 1 stopped, 2 paused, 3 playing (AudioTrack.PLAYSTATE_*)
+              pub vol: (f32, f32),
+              pub last: Instant,
+          }
+
+          static TRACKS: Mutex<Option<HashMap<u32, Track>>> = Mutex::new(None);
+          static NEXT: AtomicU32 = AtomicU32::new(1);
+          static PULLED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+          fn with<R>(f: impl FnOnce(&mut HashMap<u32, Track>) -> R) -> R {
+              let mut guard = TRACKS.lock().unwrap_or_else(|e| e.into_inner());
+              f(guard.get_or_insert_with(HashMap::new))
+          }
+
+          fn output_active() -> bool {
+              let guard = PULLED_AT.lock().unwrap_or_else(|e| e.into_inner());
+              matches!(*guard, Some(t) if t.elapsed() < Duration::from_millis(400))
+          }
+
+          // wall-clock advance for tracks nobody is pulling
+          fn tick(t: &mut Track, active: bool) {
+              let now = Instant::now();
+              if t.state == 3 && !active {
+                  let frames = (now.duration_since(t.last).as_secs_f64() * f64::from(t.rate)) as usize;
+                  let have = t.pcm.len() / t.channels.max(1) as usize;
+                  let n = frames.min(have);
+                  if n > 0 {
+                      t.pcm.drain(..n * t.channels as usize);
+                      t.played += n as i64;
+                      // advance by exactly the frames consumed so the sub-frame remainder is kept (no drift)
+                      t.last += Duration::from_secs_f64(n as f64 / f64::from(t.rate));
+                  }
+                  if have == 0 {
+                      t.last = now; // underrun / nothing queued: do not bank idle time
+                  }
+              } else {
+                  t.last = now;
+              }
+          }
+
+          pub fn create(rate: u32, channels: u32) -> u32 {
+              let id = NEXT.fetch_add(1, Ordering::Relaxed);
+              with(|m| {
+                  m.insert(id, Track {
+                      rate: rate.max(1), channels: channels.clamp(1, 2), pcm: VecDeque::new(), played: 0, frac: 0.0,
+                      state: 1, vol: (1.0, 1.0), last: Instant::now(),
+                  });
+              });
+              id
+          }
+          pub fn write(id: u32, samples: &[i16]) -> usize {
+              let active = output_active();
+              with(|m| match m.get_mut(&id) {
+                  Some(t) => {
+                      tick(t, active);
+                      t.pcm.extend(samples.iter().copied());
+                      samples.len()
+                  }
+                  None => 0,
+              })
+          }
+          pub fn set_state(id: u32, state: i32) {
+              with(|m| {
+                  if let Some(t) = m.get_mut(&id) {
+                      tick(t, false);
+                      t.state = state;
+                      t.last = Instant::now();
+                      if state == 1 {
+                          t.pcm.clear();
+                          t.played = 0;
+                          t.frac = 0.0;
+                      }
+                  }
+              });
+          }
+          pub fn flush(id: u32) {
+              with(|m| {
+                  if let Some(t) = m.get_mut(&id) {
+                      if t.state != 3 {
+                          t.pcm.clear();
+                          t.played = 0;
+                          t.frac = 0.0;
+                      }
+                  }
+              });
+          }
+          pub fn release(id: u32) {
+              with(|m| {
+                  m.remove(&id);
+              });
+          }
+          pub fn set_volume(id: u32, l: f32, r: f32) {
+              with(|m| {
+                  if let Some(t) = m.get_mut(&id) {
+                      t.vol = (l.clamp(0.0, 1.0), r.clamp(0.0, 1.0));
+                  }
+              });
+          }
+          pub fn head(id: u32) -> i64 {
+              let active = output_active();
+              with(|m| match m.get_mut(&id) {
+                  Some(t) => {
+                      tick(t, active);
+                      t.played
+                  }
+                  None => 0,
+              })
+          }
+          pub fn play_state(id: u32) -> i32 {
+              with(|m| m.get(&id).map_or(1, |t| t.state))
+          }
+          pub fn queued_frames(id: u32) -> i64 {
+              with(|m| m.get(&id).map_or(0, |t| (t.pcm.len() / t.channels as usize) as i64))
+          }
+
+          /// Mix every playing track into `out` (stereo interleaved i16, `frames` frames at `out_rate`). Returns frames that carried audio.
+          pub fn pull(out: &mut [i16], frames: usize, out_rate: u32) -> usize {
+              *PULLED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+              let mut acc = vec![0i32; frames * 2];
+              let mut busy = 0usize;
+              with(|m| {
+                  for t in m.values_mut() {
+                      if t.state != 3 {
+                          t.last = Instant::now();
+                          continue;
+                      }
+                      let step = f64::from(t.rate) / f64::from(out_rate.max(1));
+                      let ch = t.channels as usize;
+                      let mut used = 0usize;
+                      for i in 0..frames {
+                          let have = t.pcm.len() / ch;
+                          let pos = t.frac as usize;
+                          if pos >= have {
+                              break;
+                          }
+                          let a = |k: usize, c: usize| f32::from(t.pcm[k * ch + c.min(ch - 1)]);
+                          let next = if pos + 1 < have { pos + 1 } else { pos };
+                          let f = (t.frac - pos as f64) as f32;
+                          let l = a(pos, 0) * (1.0 - f) + a(next, 0) * f;
+                          let r = a(pos, 1) * (1.0 - f) + a(next, 1) * f;
+                          acc[i * 2] += (l * t.vol.0) as i32;
+                          acc[i * 2 + 1] += (r * t.vol.1) as i32;
+                          t.frac += step;
+                          used = i + 1;
+                      }
+                      let consumed = (t.frac as usize).min(t.pcm.len() / ch);
+                      t.pcm.drain(..consumed * ch);
+                      t.frac -= consumed as f64;
+                      t.played += consumed as i64;
+                      t.last = Instant::now();
+                      busy = busy.max(used);
+                  }
+              });
+              for i in 0..frames * 2 {
+                  out[i] = acc[i].clamp(-32768, 32767) as i16;
+              }
+              busy
+          }
+      }
+
+      /// iOS audio thread entry: fills `out` with `frames` stereo frames at `out_rate` Hz from all playing AudioTracks. Returns frames with audio.
+      #[no_mangle]
+      pub extern "C" fn donuthle_audio_pull(out: *mut i16, frames: i32, out_rate: i32) -> i32 {
+          if out.is_null() || frames <= 0 {
+              return 0;
+          }
+          let slice = unsafe { std::slice::from_raw_parts_mut(out, frames as usize * 2) };
+          track::pull(slice, frames as usize, out_rate.max(1) as u32) as i32
+      }
+      '''
+      VM = r'''        // DH_AUDIOTRACK / DH_ASYNCTASK
+              if class_name == "Landroid/media/AudioTrack;" {
+                  let int_at = |i: usize| -> i32 { match args.get(i) { Some(Value::Int(v)) => *v, Some(Value::Long(v)) => *v as i32, _ => 0 } };
+                  let chans_of = |cfg: i32| -> u32 { if matches!(cfg, 2 | 4 | 16) { 1 } else { 2 } };
+                  let bytes_of = |fmt: i32| -> u32 { if fmt == 3 { 1 } else { 2 } };
+                  match method_name {
+                      "getMinBufferSize" => {
+                          let (rate, cfg, fmt) = (int_at(0).max(1) as u32, int_at(1), int_at(2));
+                          let bytes = rate * chans_of(cfg) * bytes_of(fmt) / 10; // ~100 ms
+                          return Ok(Value::Int(((bytes + 3) / 4 * 4).max(1024) as i32));
+                      }
+                      "getMinVolume" => return Ok(Value::Float(0.0)),
+                      "getMaxVolume" => return Ok(Value::Float(1.0)),
+                      "getNativeOutputSampleRate" => return Ok(Value::Int(44100)),
+                      _ => {}
+                  }
+                  let this = object_arg(args, 0)?;
+                  let id = self.object_field_int(this, "dh_track").unwrap_or(0).max(0) as u32;
+                  let fl = |i: usize| -> f32 { match args.get(i) { Some(Value::Float(v)) => *v, Some(Value::Double(v)) => *v as f32, Some(Value::Int(v)) => *v as f32, _ => 1.0 } };
+                  match method_name {
+                      "<init>" => {
+                          // (streamType, sampleRate, channelConfig, audioFormat, bufferSize, mode)
+                          let (rate, cfg, fmt) = (int_at(2).max(1) as u32, int_at(3), int_at(4));
+                          let track = crate::audio::track::create(rate, chans_of(cfg));
+                          self.set_object_field(this, "dh_track", Value::Int(track as i32));
+                          self.set_object_field(this, "dh_fmt", Value::Int(fmt));
+                          self.set_object_field(this, "dh_rate", Value::Int(rate as i32));
+                          self.set_object_field(this, "dh_chan", Value::Int(chans_of(cfg) as i32));
+                          return Ok(Value::Void);
+                      }
+                      "write" => {
+                          let target = match args.get(1) { Some(Value::Object(t)) => *t, _ => return Ok(Value::Int(-2)) };
+                          let (off, len) = (int_at(2).max(0) as usize, int_at(3).max(0) as usize);
+                          let fmt = self.object_field_int(this, "dh_fmt").unwrap_or(2);
+                          let mut pcm: Vec<i16> = Vec::new();
+                          let mut count = 0usize;
+                          if let Some(HeapObject::Array { component, values }) = self.heap_object(target) {
+                              let end = (off + len).min(values.len());
+                              let slice = if off < end { &values[off..end] } else { &values[0..0] };
+                              let raw = |v: &Value| -> i32 { match v { Value::Int(x) => *x, Value::Long(x) => *x as i32, _ => 0 } };
+                              if component.ends_with('S') {
+                                  pcm.extend(slice.iter().map(|v| raw(v) as i16));
+                                  count = slice.len();
+                              } else if fmt == 3 {
+                                  pcm.extend(slice.iter().map(|v| (((raw(v) as u8) as i32 - 128) << 8) as i16));
+                                  count = slice.len();
+                              } else {
+                                  for pair in slice.chunks(2) {
+                                      if pair.len() == 2 {
+                                          pcm.push((((raw(&pair[1]) as u8 as u16) << 8) | (raw(&pair[0]) as u8 as u16)) as i16);
+                                      }
+                                  }
+                                  count = pcm.len() * 2;
+                              }
+                          }
+                          crate::audio::track::write(id, &pcm);
+                          return Ok(Value::Int(count as i32));
+                      }
+                      "play" => { crate::audio::track::set_state(id, 3); return Ok(Value::Void); }
+                      "pause" => { crate::audio::track::set_state(id, 2); return Ok(Value::Void); }
+                      "stop" => { crate::audio::track::set_state(id, 2); return Ok(Value::Void); }
+                      "flush" => { crate::audio::track::flush(id); return Ok(Value::Void); }
+                      "release" => { crate::audio::track::release(id); return Ok(Value::Void); }
+                      "setStereoVolume" => { crate::audio::track::set_volume(id, fl(1), fl(2)); return Ok(Value::Int(0)); }
+                      "setVolume" => { crate::audio::track::set_volume(id, fl(1), fl(1)); return Ok(Value::Int(0)); }
+                      "getPlaybackHeadPosition" => return Ok(Value::Int(crate::audio::track::head(id) as i32)),
+                      "getPlayState" => return Ok(Value::Int(crate::audio::track::play_state(id))),
+                      "getState" => return Ok(Value::Int(1)), // STATE_INITIALIZED
+                      "getSampleRate" => return Ok(Value::Int(self.object_field_int(this, "dh_rate").unwrap_or(44100))),
+                      "getChannelCount" => return Ok(Value::Int(self.object_field_int(this, "dh_chan").unwrap_or(2))),
+                      "getStreamType" => return Ok(Value::Int(3)),
+                      "setPlaybackPositionUpdateListener" | "setNotificationMarkerPosition" | "setPositionNotificationPeriod"
+                      | "setLoopPoints" | "setPlaybackHeadPosition" | "setPlaybackRate" | "reloadStaticData" | "setAuxEffectSendLevel" => {
+                          return Ok(Value::Int(0));
+                      }
+                      _ => {}
+                  }
+              }
+              if class_name == "Landroid/os/AsyncTask;" {
+                  let run_app = |vm: &mut Self, task: ObjectId, name: &str, call_args: Vec<Value>| -> Option<Result<Value, VmError>> {
+                      let class = match vm.heap_object(task) { Some(HeapObject::Instance { class_name, .. }) => class_name.clone(), _ => return None };
+                      let code = vm.dex.method_code(&class, name).cloned()?;
+                      let mut full = vec![Value::Object(task)];
+                      full.extend(call_args);
+                      vm.call_depth += 1;
+                      let result = vm.execute_code(&code, full);
+                      vm.call_depth -= 1;
+                      Some(result)
+                  };
+                  match method_name {
+                      "<init>" => return Ok(Value::Void),
+                      "execute" | "executeOnExecutor" if args.len() == 1 => {
+                          // AsyncTask.execute(Runnable)
+                          self.run_runnable(object_arg(args, 0)?);
+                          return Ok(Value::Void);
+                      }
+                      "execute" | "executeOnExecutor" => {
+                          let task = object_arg(args, 0)?;
+                          let params = if method_name == "execute" { args.get(1).cloned().unwrap_or(Value::Null) } else { args.get(2).cloned().unwrap_or(Value::Null) };
+                          self.set_object_field(task, "dh_status", Value::Int(1));
+                          run_app(self, task, "onPreExecute", vec![]);
+                          let outcome = run_app(self, task, "doInBackground", vec![params]);
+                          let cancelled = self.object_field_int(task, "dh_cancelled").unwrap_or(0) != 0;
+                          match outcome {
+                              Some(Ok(result)) if !cancelled => {
+                                  let result = if matches!(result, Value::Void) { Value::Null } else { result };
+                                  self.set_object_field(task, "dh_result", result.clone());
+                                  run_app(self, task, "onPostExecute", vec![result]);
+                              }
+                              Some(Err(error)) => {
+                                  let owner = self.diag_class_of(task);
+                                  self.framework.logs.push(format!("AsyncTask.doInBackground failed in {}: {}", owner, error.message));
+                                  self.set_object_field(task, "dh_cancelled", Value::Int(1));
+                                  run_app(self, task, "onCancelled", vec![]);
+                              }
+                              _ => {
+                                  run_app(self, task, "onCancelled", vec![]);
+                              }
+                          }
+                          self.set_object_field(task, "dh_status", Value::Int(2));
+                          return Ok(Value::Object(task));
+                      }
+                      "publishProgress" => {
+                          let task = object_arg(args, 0)?;
+                          run_app(self, task, "onProgressUpdate", vec![args.get(1).cloned().unwrap_or(Value::Null)]);
+                          return Ok(Value::Void);
+                      }
+                      "get" => {
+                          let task = object_arg(args, 0)?;
+                          let value = match self.heap_object(task) { Some(HeapObject::Instance { fields, .. }) => fields.get("dh_result").cloned(), _ => None };
+                          return Ok(value.unwrap_or(Value::Null));
+                      }
+                      "cancel" => {
+                          let task = object_arg(args, 0)?;
+                          self.set_object_field(task, "dh_cancelled", Value::Int(1));
+                          return Ok(Value::Int(1));
+                      }
+                      "isCancelled" => {
+                          let task = object_arg(args, 0)?;
+                          return Ok(Value::Int(self.object_field_int(task, "dh_cancelled").unwrap_or(0)));
+                      }
+                      _ => {}
+                  }
+              }
+      '''
+      a = open("src/audio.rs", encoding="utf-8").read()
+      if "DH_AUDIOTRACK" not in a:
+          open("src/audio.rs", "w", encoding="utf-8").write(a.rstrip("\n") + "\n" + AUDIO)
+          print("src/audio.rs patched")
+      patch("src/vm.rs", [('        if class_name == "Landroid/os/Vibrator;" {', VM + '        if class_name == "Landroid/os/Vibrator;" {')], "DH_ASYNCTASK")
+      __DH_PY_AU__
+      python3 /tmp/au_fix.py
+
+   - name: iOS audio output (AudioQueue pulls the mixed AudioTracks)
+     run: |
+      set -e
+      cat > /tmp/aud_ios_fix.py <<'__DH_PY_AUDIOS__'
+      # iOS audio output for AudioTrack: an AudioQueue (44.1 kHz stereo s16) whose callback pulls the mix of all playing Android AudioTracks from
+      # the Rust core (donuthle_audio_pull). Started with the game, stopped when it ends.
+      import sys
+      def patch(path, pairs, marker):
+          s = open(path, encoding="utf-8").read()
+          if marker in s:
+              print(path, "already patched"); return
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("%s: expected 1 match, found %d for %r" % (path, s.count(old), old[:80]))
+              s = s.replace(old, new, 1)
+          open(path, "w", encoding="utf-8").write(s)
+          print(path, "patched")
+
+      open("ios/DHAudio.m", "w", encoding="utf-8").write(r'''// DH_AUDIOOUT
+      #import <Foundation/Foundation.h>
+      #include <AudioToolbox/AudioToolbox.h>
+      #include <stdint.h>
+
+      extern int32_t donuthle_audio_pull(int16_t *out, int32_t frames, int32_t out_rate);
+
+      #define DH_AUDIO_FRAMES 1024
+      #define DH_AUDIO_BUFFERS 3
+      #define DH_AUDIO_RATE 44100
+
+      static AudioQueueRef gQueue = NULL;
+
+      static void DHAudioCallback(void *user, AudioQueueRef queue, AudioQueueBufferRef buffer) {
+          donuthle_audio_pull((int16_t *)buffer->mAudioData, DH_AUDIO_FRAMES, DH_AUDIO_RATE);
+          buffer->mAudioDataByteSize = DH_AUDIO_FRAMES * 4;
+          AudioQueueEnqueueBuffer(queue, buffer, 0, NULL);
+      }
+
+      void DHAudioStart(void) {
+          if (gQueue) return;
+          AudioStreamBasicDescription f;
+          memset(&f, 0, sizeof f);
+          f.mSampleRate = DH_AUDIO_RATE;
+          f.mFormatID = kAudioFormatLinearPCM;
+          f.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
+          f.mBytesPerPacket = 4; f.mFramesPerPacket = 1; f.mBytesPerFrame = 4;
+          f.mChannelsPerFrame = 2; f.mBitsPerChannel = 16;
+          if (AudioQueueNewOutput(&f, DHAudioCallback, NULL, NULL, NULL, 0, &gQueue) != noErr) { gQueue = NULL; return; }
+          for (int i = 0; i < DH_AUDIO_BUFFERS; i++) {
+              AudioQueueBufferRef b;
+              if (AudioQueueAllocateBuffer(gQueue, DH_AUDIO_FRAMES * 4, &b) != noErr) continue;
+              DHAudioCallback(NULL, gQueue, b);
+          }
+          AudioQueueStart(gQueue, NULL);
+      }
+
+      void DHAudioStop(void) {
+          if (!gQueue) return;
+          AudioQueueStop(gQueue, true);
+          AudioQueueDispose(gQueue, true);
+          gQueue = NULL;
+      }
+      ''')
+      patch("ios/Makefile", [
+       ("DHRunner.m DHShims.c", "DHRunner.m DHAudio.m DHShims.c"),
+       ("-framework Security", "-framework Security -framework AudioToolbox"),
+      ], "DHAudio")
+      patch("ios/DHBridge.h", [(
+       "void donuthle_set_auto_stub(int32_t enabled);\n",
+       "void donuthle_set_auto_stub(int32_t enabled);\nvoid DHAudioStart(void); // DH_AUDIOOUT\nvoid DHAudioStop(void);\n",
+      )], "DH_AUDIOOUT")
+      patch("ios/DHRunner.m", [
+       ("        donuthle_set_auto_stub(self.autoStub ? 1 : 0);\n", "        donuthle_set_auto_stub(self.autoStub ? 1 : 0);\n        DHAudioStart(); // DH_AUDIOOUT\n"),
+       ("        donuthle_stop();\n", "        DHAudioStop(); // DH_AUDIOOUT\n        donuthle_stop();\n"),
+      ], "DH_AUDIOOUT")
+      __DH_PY_AUDIOS__
+      python3 /tmp/aud_ios_fix.py
+
+   - name: Show the swallowed Application.onCreate failure in the Launch failed dialog
+     run: |
+      set -e
+      cat > /tmp/apperr_fix.py <<'__DH_PY_APPERR_SHIM__'
+      # Application.onCreate failures are logged and swallowed ("non-fatal"), so the only thing the person sees later is a
+      # secondary error in the launcher Activity (e.g. Bouncy Bill: ResourceManager.<clinit> null array because
+      # GameApplication.onCreate -> initGameData -> Variables.init() never ran). Keep the first failure and append it to the
+      # "Launch failed" message of the launcher onCreate, so the real root cause is on screen.
+      import sys
+      p = "src/runtime.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_APP_ERR" in s:
+          print("app error already patched"); sys.exit(0)
+
+      a1 = '''            // Application.onCreate before the launcher activity (non-fatal: statics it already set stay)
+                  let app_class = plan'''
+      b1 = '''            // Application.onCreate before the launcher activity (non-fatal: statics it already set stay)
+                  let mut dh_app_err: Option<String> = None; // DH_APP_ERR
+                  let app_class = plan'''
+      a2 = '''                        crate::dhlog::app_log("e", &format!("{app_class}.onCreate failed: {error}"));
+                          }
+                      }
+                  }
+                  crate::dhlog::phase(&format!("boot: running {}.onCreate", plan.class_name));'''
+      b2 = '''                        crate::dhlog::app_log("e", &format!("{app_class}.onCreate failed: {error}"));
+                              dh_app_err = Some(format!("{app_class}.onCreate: {error}")); // DH_APP_ERR
+                          }
+                      }
+                  }
+                  crate::dhlog::phase(&format!("boot: running {}.onCreate", plan.class_name));'''
+      a3 = '''                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+                  crate::dhlog::phase("boot: onCreate returned");'''
+      b3 = '''                .map_err(|error| {
+                          // DH_APP_ERR: show the swallowed Application.onCreate failure that most likely caused this one
+                          let earlier = dh_app_err
+                              .as_ref()
+                              .map(|first| {
+                                  format!(" || EARLIER (probable root cause) {}", crate::dhlog::one_line(first, 420))
+                              })
+                              .unwrap_or_default();
+                          anyhow::anyhow!("{}{}", error, earlier)
+                      })?;
+                  crate::dhlog::phase("boot: onCreate returned");'''
+      for a, b in ((a1, b1), (a2, b2), (a3, b3)):
+          if s.count(a) != 1:
+              sys.exit("anchor missing or ambiguous (%d): %r" % (s.count(a), a[:70]))
+          s = s.replace(a, b, 1)
+      open(p, "w", encoding="utf-8").write(s)
+      print("app error patched")
+      __DH_PY_APPERR_SHIM__
+      python3 /tmp/apperr_fix.py
 
    - name: Retarget ios/ sources to iOS 6
      run: |
