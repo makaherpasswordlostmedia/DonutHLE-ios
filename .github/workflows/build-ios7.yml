@@ -5563,6 +5563,75 @@ jobs:
       __DH_PY_BB5__
       python3 /tmp/bb5_fix.py
 
+   - name: Asset InputStream.read() single byte (guards available() loops)
+     run: |
+      set -e
+      cat > /tmp/bb6_fix.py <<'__DH_PY_BB6__'
+      # InputStream.read() with no arguments on an AssetManager stream returned -1 without advancing (stream_fix only handles read(byte[])).
+      # With available() now reporting the real length, `while (in.available() > 0) in.read()` style loops would never end. read() now returns the next byte.
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_ASSET_READ1" in s:
+          print("already patched"); sys.exit(0)
+      a = "        // DH_ASSET_AVAILABLE:"
+      b = '''        // DH_ASSET_READ1: single-byte InputStream.read() on AssetManager streams
+              if class_name == "Ljava/io/InputStream;" && method_name == "read" && args.len() == 1 {
+                  if let Some(Value::Object(stream)) = args.first() {
+                      let stream = *stream;
+                      if let Some(name) = self.object_field_string(stream, "dh_asset") {
+                          let pos = self.object_field_int(stream, "dh_pos").unwrap_or(0).max(0) as usize;
+                          let byte = self.framework.assets.as_ref().and_then(|a| a.read(&name)).and_then(|d| d.get(pos).copied());
+                          return Ok(match byte {
+                              Some(b) => {
+                                  self.set_object_field(stream, "dh_pos", Value::Int((pos + 1) as i32));
+                                  Value::Int(b as i32)
+                              }
+                              None => Value::Int(-1),
+                          });
+                      }
+                  }
+              }
+      '''
+      if s.count(a) != 1:
+          sys.exit("anchor missing or ambiguous (%d)" % s.count(a))
+      open(p, "w", encoding="utf-8").write(s.replace(a, b + a, 1))
+      print("asset read() patched")
+      __DH_PY_BB6__
+      python3 /tmp/bb6_fix.py
+
+   - name: Tower Raiders - skip App.Log / PerfTimer diagnostics (draw thread never finished a frame)
+     run: |
+      set -e
+      cat > /tmp/bb7_fix.py <<'__DH_PY_BB7__'
+      # Tower Raiders GOLD: donuthle.log shows the draw thread spending its whole time in App.Log / PerfTimer.Mark/Stop/Restart
+      # (StringBuilder.append/toString/currentTimeMillis, ~2.7M calls in 36 s at ~330k steps/s) and never finishing a frame
+      # ("WATCHDOG: donuthle_render_frame has not returned for 35153 ms"). They are pure diagnostics (debug log + frame timers), so every
+      # void method of PerfTimer and App.Log is skipped. Non-void methods keep running.
+      import sys
+      p = "src/vm.rs"
+      s = open(p, encoding="utf-8").read()
+      if "DH_SKIP_DEBUG_LOG" in s:
+          print("already patched"); sys.exit(0)
+      a = "        // DH_STORAGE_EXISTS:"
+      b = '''        // DH_SKIP_DEBUG_LOG: Tower Raiders App.Log / PerfTimer diagnostics (void methods only)
+              if let Some(m) = self.dex.method_id(method_index) {
+                  if m.class_name.starts_with("Lcom/gianormousgames/towerraidersgold/")
+                      && !m.name.starts_with('<')
+                      && m.prototype.ends_with(")->V")
+                      && (m.class_name.ends_with("/PerfTimer;") || (m.class_name.ends_with("/App;") && m.name == "Log"))
+                  {
+                      return Ok(Value::Void);
+                  }
+              }
+      '''
+      if s.count(a) != 1:
+          sys.exit("anchor missing or ambiguous (%d)" % s.count(a))
+      open(p, "w", encoding="utf-8").write(s.replace(a, b + a, 1))
+      print("debug log skip patched")
+      __DH_PY_BB7__
+      python3 /tmp/bb7_fix.py
+
    - name: Retarget ios/ sources to iOS 6
      run: |
       set -e
